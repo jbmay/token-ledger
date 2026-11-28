@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Token Ledger — LLM Usage &amp; Subscription ROI</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div id="auth-screen" class="auth-screen hidden">
+    <div class="auth-card">
+      <div class="brand-row">
+        <div class="brand-mark">TL</div>
+        <div>
+          <h1>Token Ledger</h1>
+          <p class="muted">Centralized LLM consumption &amp; subscription value tracker</p>
+        </div>
+      </div>
+      <div id="auth-error" class="alert alert-danger hidden"></div>
+      <form id="login-form" class="stack hidden">
+        <label class="field">
+          <span>Username</span>
+          <input id="login-username" type="text" autocomplete="username" value="admin" required>
+        </label>
+        <label class="field">
+          <span>Password</span>
+          <input id="login-password" type="password" autocomplete="current-password" required>
+        </label>
+        <button type="submit" class="btn btn-primary full-width">Sign in</button>
+      </form>
+      <div id="oidc-divider" class="divider hidden"><span>or</span></div>
+      <a id="oidc-login-btn" href="/auth/oidc/login" class="btn btn-secondary full-width hidden">
+        Sign in with SSO (OIDC)
+      </a>
+    </div>
+  </div>
+
+  <div id="app-shell" class="app-shell hidden">
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand-mark small">TL</div>
+        <span class="brand-title">Token Ledger</span>
+        <nav class="nav-tabs" aria-label="Primary navigation">
+          <button class="nav-tab active" data-tab="overview">Overview</button>
+          <button class="nav-tab" data-tab="pricing">Pricing &amp; Rates</button>
+          <button class="nav-tab" data-tab="subscriptions">Subscriptions</button>
+          <button class="nav-tab" data-tab="tokens">API Tokens</button>
+        </nav>
+      </div>
+      <div class="topbar-right">
+        <span id="user-badge" class="user-badge"></span>
+        <button id="logout-btn" class="btn btn-ghost btn-sm hidden">Sign out</button>
+      </div>
+    </header>
+
+    <main class="main-content">
+      <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+      <!-- OVERVIEW TAB -->
+      <section id="tab-overview" class="tab-panel">
+        <div class="toolbar card">
+          <div class="toolbar-group">
+            <label class="inline-field">
+              <span>Period</span>
+              <select id="filter-preset">
+                <option value="cycle">Billing Cycle</option>
+                <option value="7d">Last 7 days</option>
+                <option value="30d" selected>Last 30 days</option>
+                <option value="90d">Last 90 days</option>
+                <option value="all">All time</option>
+                <option value="custom">Custom</option>
+              </select>
+            </label>
+            <div id="cycle-controls" class="cycle-controls hidden">
+              <button id="cycle-prev" class="btn btn-ghost btn-sm" title="Previous billing cycle">&larr;</button>
+              <span id="cycle-label" class="cycle-label"></span>
+              <button id="cycle-next" class="btn btn-ghost btn-sm" title="Next billing cycle">&rarr;</button>
+            </div>
+            <div id="custom-date-controls" class="custom-dates hidden">
+              <input id="filter-from" type="date">
+              <span class="muted">to</span>
+              <input id="filter-to" type="date">
+            </div>
+          </div>
+
+          <div class="toolbar-group">
+            <label class="inline-field">
+              <span>Valuation</span>
+              <select id="filter-profile"></select>
+            </label>
+            <label class="inline-field">
+              <span>Harness</span>
+              <select id="filter-harness"><option value="">All harnesses</option></select>
+            </label>
+            <label class="inline-field">
+              <span>Host</span>
+              <select id="filter-host"><option value="">All hosts</option></select>
+            </label>
+            <label class="inline-field">
+              <span>Project</span>
+              <select id="filter-project"><option value="">All projects</option></select>
+            </label>
+            <label class="inline-field">
+              <span>Group</span>
+              <select id="filter-granularity">
+                <option value="day">Day</option>
+                <option value="week">Week</option>
+                <option value="month">Month</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="toolbar-group toolbar-actions">
+            <button id="refresh-btn" class="btn btn-secondary btn-sm">Refresh</button>
+            <button id="export-csv-btn" class="btn btn-ghost btn-sm">Export CSV</button>
+            <button id="export-json-btn" class="btn btn-ghost btn-sm">Export JSON</button>
+          </div>
+        </div>
+
+        <!-- UNPRICED MODEL WARNING BANNER -->
+        <div id="unpriced-banner" class="alert alert-warning hidden"></div>
+
+        <!-- KPI CARDS -->
+        <div class="kpi-grid">
+          <div class="card kpi-card">
+            <div class="kpi-label" id="kpi-active-label">Estimated Value</div>
+            <div class="kpi-value" id="kpi-active-usd">$0.00</div>
+            <div class="kpi-sub" id="kpi-active-sub">&mdash;</div>
+          </div>
+          <div class="card kpi-card">
+            <div class="kpi-label">API vs. Credits</div>
+            <div class="kpi-value small-val" id="kpi-compare-val">$0.00 / $0.00</div>
+            <div class="kpi-sub" id="kpi-compare-sub">&mdash;</div>
+          </div>
+          <div class="card kpi-card">
+            <div class="kpi-label">Subscription Spend</div>
+            <div class="kpi-value" id="kpi-sub-usd">$0.00</div>
+            <div class="kpi-sub" id="kpi-sub-note">Add a subscription to compute ROI</div>
+          </div>
+          <div class="card kpi-card">
+            <div class="kpi-label">Net Value / ROI</div>
+            <div class="kpi-value" id="kpi-roi-val">&mdash;</div>
+            <div class="kpi-sub" id="kpi-roi-sub">&mdash;</div>
+          </div>
+          <div class="card kpi-card">
+            <div class="kpi-label">Total Tokens</div>
+            <div class="kpi-value" id="kpi-tokens">0</div>
+            <div class="kpi-sub" id="kpi-tokens-sub">0 steps</div>
+          </div>
+        </div>
+
+        <!-- CHARTS -->
+        <div class="charts-grid">
+          <div class="card chart-card">
+            <div class="card-header">
+              <h2>Estimated Value Over Time</h2>
+              <div class="legend" id="cost-chart-legend"></div>
+            </div>
+            <div id="cost-chart" class="chart-host"></div>
+          </div>
+          <div class="card chart-card">
+            <div class="card-header">
+              <h2>Token Volume Over Time</h2>
+              <div class="legend" id="token-chart-legend"></div>
+            </div>
+            <div id="token-chart" class="chart-host"></div>
+          </div>
+        </div>
+
+        <!-- BREAKDOWNS -->
+        <div class="card">
+          <div class="card-header">
+            <div class="sub-tabs">
+              <button class="sub-tab active" data-breakdown="by_model">By Model</button>
+              <button class="sub-tab" data-breakdown="by_harness">By Harness</button>
+              <button class="sub-tab" data-breakdown="by_host">By Host</button>
+              <button class="sub-tab" data-breakdown="by_project">By Project</button>
+            </div>
+            <span class="muted small" id="breakdown-summary"></span>
+          </div>
+          <div id="breakdown-chart" class="chart-host compact"></div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th class="num">Steps</th>
+                  <th class="num">Input</th>
+                  <th class="num">Cache Read</th>
+                  <th class="num">Output</th>
+                  <th class="num">Total Tokens</th>
+                  <th class="num">Direct API</th>
+                  <th class="num">Credit Value</th>
+                  <th class="num">Active Value</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="breakdown-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- PRICING TAB -->
+      <section id="tab-pricing" class="tab-panel hidden">
+        <div class="section-header">
+          <div>
+            <h2>Pricing Profiles &amp; Effective-Dated Rate Cards</h2>
+            <p class="muted">Compare Direct API rates against Credit Consumption rates ($/credit or markup %). Updating rates retroactively recalculates all historical data.</p>
+          </div>
+          <div class="row gap-sm">
+            <button id="export-pricing-btn" class="btn btn-secondary btn-sm">Export JSON</button>
+            <label class="btn btn-secondary btn-sm file-btn">
+              Import JSON
+              <input id="import-pricing-input" type="file" accept="application/json" hidden>
+            </label>
+            <button id="add-profile-btn" class="btn btn-primary btn-sm">+ New Profile</button>
+          </div>
+        </div>
+
+        <div id="profiles-grid" class="profiles-grid"></div>
+
+        <div class="card">
+          <div class="card-header">
+            <div class="row gap-sm">
+              <h3>Model Rate Cards</h3>
+              <select id="rates-profile-filter"></select>
+              <input id="rates-search" type="search" placeholder="Filter model pattern...">
+            </div>
+            <button id="add-rate-btn" class="btn btn-primary btn-sm">+ Add Model Rate</button>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Model Pattern</th>
+                  <th>Effective From</th>
+                  <th>Unit</th>
+                  <th class="num">Input / 1M</th>
+                  <th class="num">Cache Read / 1M</th>
+                  <th class="num">Cache Write / 1M</th>
+                  <th class="num">Output / 1M</th>
+                  <th>Notes</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="rates-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- SUBSCRIPTIONS TAB -->
+      <section id="tab-subscriptions" class="tab-panel hidden">
+        <div class="section-header">
+          <div>
+            <h2>Tracked Subscriptions</h2>
+            <p class="muted">Define your recurring monthly subscriptions to compute net dollar savings and ROI multiplier over any billing cycle or date range.</p>
+          </div>
+          <button id="add-sub-btn" class="btn btn-primary btn-sm">+ Add Subscription</button>
+        </div>
+        <div class="card">
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Plan Name</th>
+                  <th>Harness Scope</th>
+                  <th class="num">Monthly Cost</th>
+                  <th class="num">Cycle Day</th>
+                  <th>Active Window</th>
+                  <th>Notes</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="subs-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- API TOKENS TAB -->
+      <section id="tab-tokens" class="tab-panel hidden">
+        <div class="section-header">
+          <div>
+            <h2>Write-Only Collector API Tokens</h2>
+            <p class="muted">Mint one scoped bearer token per host. Collector tokens can only POST usage batches and cannot read dashboard data or settings.</p>
+          </div>
+          <button id="add-token-btn" class="btn btn-primary btn-sm">+ Mint API Token</button>
+        </div>
+        <div class="card">
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Prefix</th>
+                  <th>Harness Scope</th>
+                  <th>Host Hint</th>
+                  <th class="num">Events Ingested</th>
+                  <th>Last Used</th>
+                  <th>Status</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="tokens-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- MODAL ROOT -->
+  <div id="modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="modal-title">Modal</h3>
+        <button id="modal-close" class="btn btn-ghost btn-sm" aria-label="Close">&times;</button>
+      </div>
+      <div id="modal-body" class="modal-body"></div>
+    </div>
+  </div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

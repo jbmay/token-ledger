@@ -1,0 +1,111 @@
+replicaCount: 1
+
+image:
+  repository: ghcr.io/jbmay/token-ledger
+  tag: "" # Defaults to Chart.appVersion
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+serviceAccount:
+  create: true
+  automount: false
+  annotations: {}
+  name: ""
+
+podAnnotations: {}
+podLabels: {}
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+service:
+  type: ClusterIP
+  port: 80
+  targetPort: 8080
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts:
+    - host: usage.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+  #  - secretName: token-ledger-tls
+  #    hosts:
+  #      - usage.example.com
+
+# Database configuration:
+# - For PostgreSQL (recommended in Kubernetes), set database.url or reference
+#   a Kubernetes Secret containing DATABASE_URL via database.existingSecret.
+# - For SQLite on a PVC, enable persistence.enabled=true and leave database.url
+#   set to /data/token-ledger.db (Deployment strategy automatically switches to Recreate).
+database:
+  url: "/data/token-ledger.db"
+  existingSecret: ""
+  existingSecretKey: "DATABASE_URL"
+
+persistence:
+  enabled: false
+  storageClass: ""
+  accessModes:
+    - ReadWriteOnce
+  size: 2Gi
+  mountPath: /data
+
+# Web UI & Admin authentication:
+# Supports built-in admin credentials plus optional OIDC SSO.
+# For production, prefer referencing a pre-existing Secret via auth.existingSecret
+# (containing keys such as ADMIN_PASSWORD or ADMIN_PASSWORD_HASH, APP_SECRET, OIDC_CLIENT_SECRET).
+auth:
+  adminUsername: "admin"
+  # Set either adminPassword or adminPasswordHash (generate via `token-ledger-server hash-password`)
+  adminPassword: ""
+  adminPasswordHash: ""
+  # Recommended for multi-replica OIDC state signing
+  appSecret: ""
+  cookieSecure: "auto"
+  disableUIAuth: false
+  existingSecret: ""
+
+oidc:
+  enabled: false
+  issuerURL: ""
+  clientID: ""
+  clientSecret: ""
+  redirectURL: ""
+  scopes: "openid,email,profile"
+  allowedEmails: ""
+  allowedSubs: ""
+  allowAnyUser: false
+
+extraEnv: []
+
+resources:
+  requests:
+    cpu: 25m
+    memory: 32Mi
+  limits:
+    cpu: 250m
+    memory: 128Mi
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

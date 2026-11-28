@@ -1,0 +1,14 @@
+/bin/
+/dist/
+/result
+/result-*
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+.env
+.env.local
+coverage.out
+/data/

@@ -1,0 +1,14 @@
+.git
+.gitignore
+bin/
+dist/
+charts/
+plugins/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+coverage.out
+README.md
+flake.nix
+flake.lock

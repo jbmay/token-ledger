@@ -1,0 +1,11 @@
+{
+  "token-ledger": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "token-ledger-collector hook --harness agy",
+        "timeout": 5
+      }
+    ]
+  }
+}

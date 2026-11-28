@@ -1,0 +1,101 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go-test:
+    name: Go Vet, Test & Cross-Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Go vet (host + Windows collector)
+        run: |
+          go vet ./...
+          GOOS=windows GOARCH=amd64 go vet ./internal/collector/... ./cmd/token-ledger-collector/...
+
+      - name: Go test
+        run: go test -race -v ./...
+
+      - name: Verify cross-compilation targets
+        run: |
+          out_dir="$(mktemp -d)"
+          for target in "linux amd64" "linux arm64" "darwin amd64" "darwin arm64" "windows amd64" "windows arm64"; do
+            set -- $target
+            os="$1"
+            arch="$2"
+            ext=""
+            if [ "$os" = "windows" ]; then
+              ext=".exe"
+            fi
+            CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build \
+              -o "${out_dir}/token-ledger-collector-${os}-${arch}${ext}" ./cmd/token-ledger-collector
+          done
+          for target in "linux amd64" "linux arm64" "darwin amd64" "darwin arm64"; do
+            set -- $target
+            os="$1"
+            arch="$2"
+            CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build \
+              -o "${out_dir}/token-ledger-server-${os}-${arch}" ./cmd/token-ledger-server
+          done
+
+  helm-and-docker:
+    name: Helm Lint & Docker Build Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: azure/setup-helm@v4
+
+      - name: Helm lint and template
+        run: |
+          helm lint ./charts/token-ledger
+          helm template token-ledger ./charts/token-ledger > /dev/null
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          tags: token-ledger:ci
+          build-args: VERSION=ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  validate-manifests:
+    name: Validate JSON Manifests & Automation Configs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate JSON files
+        run: |
+          for f in \
+            plugins/agy-usage-tracker/plugin.json \
+            plugins/agy-usage-tracker/hooks.json \
+            plugins/codex-usage-tracker/.codex-plugin/plugin.json \
+            plugins/codex-usage-tracker/hooks/hooks.json \
+            .agents/plugins/marketplace.json \
+            renovate.json \
+            release-please-config.json \
+            .release-please-manifest.json; do
+            echo "Checking $f"
+            jq empty "$f"
+          done

@@ -1,0 +1,29 @@
+{
+  "name": "codex-usage-tracker",
+  "version": "0.1.0",
+  "description": "Outbound-only token usage collector that pushes numeric per-model token counts from Codex CLI rollouts to your self-hosted token-ledger server.",
+  "author": {
+    "name": "jbmay"
+  },
+  "keywords": [
+    "usage",
+    "tokens",
+    "cost",
+    "analytics",
+    "token-ledger"
+  ],
+  "hooks": "./hooks/hooks.json",
+  "interface": {
+    "displayName": "Token Ledger Usage Tracker",
+    "shortDescription": "Track Codex token usage and subscription ROI in Token Ledger",
+    "longDescription": "Pushes strictly numeric token usage counters (never prompts, code, or full paths) from ~/.codex/sessions rollout logs to your centralized Token Ledger server after each turn.",
+    "developerName": "jbmay",
+    "category": "Developer Tools",
+    "capabilities": [
+      "Read"
+    ],
+    "brandColor": "#3B82F6",
+    "composerIcon": "./assets/logo.svg",
+    "logo": "./assets/logo.svg"
+  }
+}
