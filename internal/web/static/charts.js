@@ -665,8 +665,9 @@ export function renderHorizontalBreakdown(container, rows, opts = {}) {
       }
     }
 
+    const isUnidentifiedNoVal = typeof opts.isUnidentified === 'function' && opts.isUnidentified(r) && !r.priced;
     const valLbl = svgEl('text', { x: labelW + barMaxW + 10, y: y + 17, fill: '#94a3b8', 'font-size': 11.5 });
-    if (metric === 'usd') valLbl.textContent = fmtUSD(val);
+    if (metric === 'usd') valLbl.textContent = isUnidentifiedNoVal ? '—' : fmtUSD(val);
     else if (metric === 'steps') valLbl.textContent = `${val.toLocaleString()} steps`;
     else valLbl.textContent = fmtTokens(val);
     svg.appendChild(valLbl);
@@ -687,7 +688,7 @@ export function renderHorizontalBreakdown(container, rows, opts = {}) {
     ];
     if ((r.cache_write_tokens || 0) > 0) tipLines.push(`Cache Write: ${fmtTokens(r.cache_write_tokens)}`);
     tipLines.push(`Output: ${fmtTokens(r.output_tokens)}${(r.thinking_tokens || 0) > 0 ? ` · Thinking: ${fmtTokens(r.thinking_tokens)}` : ''}`);
-    tipLines.push(`Est. Value: ${fmtUSD(r.active_usd)}${typeof opts.onSelect === 'function' ? ' (click to filter)' : ''}`);
+    tipLines.push(`Est. Value: ${isUnidentifiedNoVal ? '— (unidentified model)' : fmtUSD(r.active_usd)}${typeof opts.onSelect === 'function' ? ' (click to filter)' : ''}`);
 
     hit.addEventListener('mousemove', (evt) => {
       if (!isSelected) rowBg.setAttribute('fill-opacity', '0.05');

@@ -332,18 +332,20 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 			kpis.PricedSteps++
 		} else {
 			kpis.UnpricedSteps++
-			u, ok := unpriced[rec.Model]
-			if !ok {
-				u = &unpricedModelInfo{Model: rec.Model, LastSeen: rec.OccurredAt}
-				unpriced[rec.Model] = u
-			}
-			u.Steps++
-			u.InputTokens += rec.InputTokens
-			u.CacheReadTokens += rec.CacheReadTokens
-			u.OutputTokens += rec.OutputTokens
-			u.TotalTokens += totalTok
-			if rec.OccurredAt.After(u.LastSeen) {
-				u.LastSeen = rec.OccurredAt
+			if m := strings.TrimSpace(rec.Model); m != "" && !strings.EqualFold(m, "unknown") {
+				u, ok := unpriced[m]
+				if !ok {
+					u = &unpricedModelInfo{Model: m, LastSeen: rec.OccurredAt}
+					unpriced[m] = u
+				}
+				u.Steps++
+				u.InputTokens += rec.InputTokens
+				u.CacheReadTokens += rec.CacheReadTokens
+				u.OutputTokens += rec.OutputTokens
+				u.TotalTokens += totalTok
+				if rec.OccurredAt.After(u.LastSeen) {
+					u.LastSeen = rec.OccurredAt
+				}
 			}
 		}
 

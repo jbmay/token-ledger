@@ -354,6 +354,11 @@ async function loadDashboard() {
   }
 }
 
+function isUnidentifiedModel(model) {
+  const m = String(model || '').trim().toLowerCase();
+  return !m || m === 'unknown' || m === '(none)';
+}
+
 function renderOverview() {
   const d = state.dashboard;
   if (!d) return;
@@ -404,15 +409,17 @@ function renderOverview() {
   $('kpi-tokens').textContent = fmtTokens(k.total_tokens);
   $('kpi-tokens-sub').textContent = `${fmtTokens(k.input_tokens)} in · ${fmtTokens(k.cache_read_tokens)} cache · ${fmtTokens(k.output_tokens)} out · ${k.total_steps} steps`;
 
-  // Unpriced model warning banner.
+  // Unpriced model warning banner (skip unidentified models like "unknown").
   const banner = $('unpriced-banner');
   clearEl(banner);
-  if (d.unpriced_models && d.unpriced_models.length > 0) {
+  const actionableUnpriced = (d.unpriced_models || []).filter((u) => !isUnidentifiedModel(u.model));
+  if (actionableUnpriced.length > 0) {
+    const actionableSteps = actionableUnpriced.reduce((sum, u) => sum + (u.steps || 0), 0);
     banner.classList.remove('hidden');
     banner.appendChild(
       el('div', { class: 'row-between' }, [
         el('span', {
-          text: `${d.unpriced_models.length} model(s) have no matching rate card in "${activeProf.name}" (${k.unpriced_steps} steps excluded from USD total):`,
+          text: `${actionableUnpriced.length} model(s) have no matching rate card in "${activeProf.name}" (${actionableSteps} steps excluded from USD total):`,
         }),
         el('button', {
           class: 'btn btn-secondary btn-sm',
@@ -422,7 +429,7 @@ function renderOverview() {
       ])
     );
     const list = el('div', { class: 'unpriced-list' });
-    for (const u of d.unpriced_models) {
+    for (const u of actionableUnpriced) {
       const chip = el('div', { class: 'unpriced-chip' }, [
         el('span', { class: 'mono', text: u.model }),
         el('span', { class: 'muted', text: `${fmtTokens(u.total_tokens)} tok (${u.steps} steps)` }),
@@ -663,6 +670,7 @@ function renderBreakdown() {
     hiddenSeries: state.hiddenTokenSeries,
     selectedKey,
     onSelect: onBreakdownSelect,
+    isUnidentified: (r) => state.activeBreakdown === 'by_model' && isUnidentifiedModel(r.key),
   });
 
   const tbody = $('breakdown-tbody');
@@ -672,8 +680,10 @@ function renderBreakdown() {
     return;
   }
   for (const r of rows) {
+    const isUnknownModel = state.activeBreakdown === 'by_model' && isUnidentifiedModel(r.key);
+    const showUnpricedAction = state.activeBreakdown === 'by_model' && !r.priced && !isUnknownModel;
     const actionCell = el('td');
-    if (state.activeBreakdown === 'by_model' && !r.priced) {
+    if (showUnpricedAction) {
       actionCell.appendChild(
         el('button', {
           class: 'btn btn-secondary btn-sm',
@@ -683,7 +693,7 @@ function renderBreakdown() {
       );
     }
     const nameCell = el('td', {}, [el('span', { class: 'mono', text: r.key })]);
-    if (state.activeBreakdown === 'by_model' && !r.priced) {
+    if (showUnpricedAction) {
       nameCell.appendChild(document.createTextNode(' '));
       nameCell.appendChild(el('span', { class: 'badge badge-amber', text: 'unpriced' }));
     } else if (state.activeBreakdown === 'by_harness' && (d.subscriptions?.length || 0) > 0) {
@@ -695,6 +705,10 @@ function renderBreakdown() {
         })
       );
     }
+    const noVal = isUnknownModel && !r.priced;
+    const valCell = (usd) => (noVal
+      ? el('td', { class: 'num muted', text: '—', title: 'Unidentified model — value cannot be associated' })
+      : el('td', { class: 'num', text: fmtUSD(usd) }));
     tbody.appendChild(
       el('tr', {}, [
         nameCell,
@@ -703,9 +717,9 @@ function renderBreakdown() {
         el('td', { class: 'num', text: fmtTokens(r.cache_read_tokens) }),
         el('td', { class: 'num', text: fmtTokens(r.output_tokens) }),
         el('td', { class: 'num', text: fmtTokens(r.total_tokens) }),
-        el('td', { class: 'num', text: fmtUSD(r.direct_api_usd) }),
-        el('td', { class: 'num', text: fmtUSD(r.credit_usd) }),
-        el('td', { class: 'num', text: fmtUSD(r.active_usd) }),
+        valCell(r.direct_api_usd),
+        valCell(r.credit_usd),
+        valCell(r.active_usd),
         actionCell,
       ])
     );

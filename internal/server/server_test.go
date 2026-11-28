@@ -576,3 +576,117 @@ func TestDevReloadStaticAndSSE(t *testing.T) {
 		t.Fatalf("expected live disk CSS update, got %s", string(cssBody))
 	}
 }
+
+func TestUnknownModelExcludedFromUnpricedModels(t *testing.T) {
+	srv, st := setupTestServer(t)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Second)
+
+	_, err := st.UpsertUsageBatch(ctx, "tok-1", []protocol.UsageEvent{
+		{
+			Harness:     "agy-cli",
+			HostID:      "ws",
+			SessionID:   "s1",
+			StepID:      "1",
+			Timestamp:   now.Add(-2 * time.Hour),
+			Model:       "gemini-4-neon-xhigh",
+			InputTokens: 1000,
+		},
+		{
+			Harness:     "agy-cli",
+			HostID:      "ws",
+			SessionID:   "s1",
+			StepID:      "2",
+			Timestamp:   now.Add(-time.Hour),
+			Model:       "unknown",
+			InputTokens: 20000,
+		},
+		{
+			Harness:     "agy-cli",
+			HostID:      "ws",
+			SessionID:   "s1",
+			StepID:      "3",
+			Timestamp:   now.Add(-30 * time.Minute),
+			Model:       "Unknown",
+			InputTokens: 4600,
+		},
+		{
+			Harness:     "codex-cli",
+			HostID:      "ws",
+			SessionID:   "s2",
+			StepID:      "1",
+			Timestamp:   now.Add(-15 * time.Minute),
+			Model:       "brand-new-model-y",
+			InputTokens: 5000,
+		},
+	})
+	if err != nil {
+		t.Fatalf("UpsertUsageBatch: %v", err)
+	}
+
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, httptest.NewRequest("POST", "/api/auth/login", strings.NewReader(`{"username":"admin","password":"test-pass-123"}`)))
+	var sessCookie *http.Cookie
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == auth.SessionCookieName {
+			sessCookie = c
+		}
+	}
+
+	// Across all harnesses: "brand-new-model-y" is actionable unpriced, while "unknown"/"Unknown" are omitted.
+	rec = httptest.NewRecorder()
+	allReq := httptest.NewRequest("GET", "/api/dashboard?all_time=true", nil)
+	allReq.AddCookie(sessCookie)
+	srv.ServeHTTP(rec, allReq)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("dashboard failed: %d %s", rec.Code, rec.Body.String())
+	}
+	var allDash struct {
+		KPIs           dashboardKPIs       `json:"kpis"`
+		ByModel        []breakdownRow      `json:"by_model"`
+		UnpricedModels []unpricedModelInfo `json:"unpriced_models"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &allDash); err != nil {
+		t.Fatalf("decode dashboard: %v", err)
+	}
+	if allDash.KPIs.TotalSteps != 4 || allDash.KPIs.PricedSteps != 1 || allDash.KPIs.UnpricedSteps != 3 {
+		t.Fatalf("unexpected KPI step counts: %+v", allDash.KPIs)
+	}
+	if len(allDash.UnpricedModels) != 1 || allDash.UnpricedModels[0].Model != "brand-new-model-y" {
+		t.Fatalf("expected only brand-new-model-y in unpriced_models, got %+v", allDash.UnpricedModels)
+	}
+
+	// Filtered to agy-cli only: only "unknown" models are unpriced, so unpriced_models must be empty
+	// while token totals and by_model breakdown still report the unknown usage.
+	rec = httptest.NewRecorder()
+	agyReq := httptest.NewRequest("GET", "/api/dashboard?all_time=true&harness=agy-cli", nil)
+	agyReq.AddCookie(sessCookie)
+	srv.ServeHTTP(rec, agyReq)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("agy dashboard failed: %d %s", rec.Code, rec.Body.String())
+	}
+	var agyDash struct {
+		KPIs           dashboardKPIs       `json:"kpis"`
+		ByModel        []breakdownRow      `json:"by_model"`
+		UnpricedModels []unpricedModelInfo `json:"unpriced_models"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &agyDash); err != nil {
+		t.Fatalf("decode agy dashboard: %v", err)
+	}
+	if agyDash.KPIs.UnpricedSteps != 2 || agyDash.KPIs.TotalTokens != 25600 {
+		t.Fatalf("unexpected agy KPIs: %+v", agyDash.KPIs)
+	}
+	if len(agyDash.UnpricedModels) != 0 {
+		t.Fatalf("expected no actionable unpriced models for unknown-only harness, got %+v", agyDash.UnpricedModels)
+	}
+	foundUnknown := false
+	for _, row := range agyDash.ByModel {
+		if strings.EqualFold(row.Key, "unknown") {
+			foundUnknown = true
+			break
+		}
+	}
+	if !foundUnknown {
+		t.Fatalf("expected unknown model to remain visible in by_model breakdown: %+v", agyDash.ByModel)
+	}
+}
