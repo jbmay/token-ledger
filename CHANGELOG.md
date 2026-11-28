@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.1.1](https://github.com/jbmay/token-ledger/compare/v0.1.0...v0.1.1) (2026-11-28)
+
+
+### Features
+
+* UI improvements, live pricing refresh, dev server hot reload ([5a4fe80](https://github.com/jbmay/token-ledger/commit/5a4fe80f366efd976f44bae4c3ea8de12e2c6280))
+
+
+### Bug Fixes
+
+* handle unknown models ([94470da](https://github.com/jbmay/token-ledger/commit/94470da445e819e33bac80804f41b91aa774e2dd))
+
 ## [0.1.0](https://github.com/jbmay/token-ledger/compare/v0.1.0...v0.1.0) (2026-11-28)
 
 
