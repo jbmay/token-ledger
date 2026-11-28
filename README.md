@@ -161,6 +161,16 @@ Any harness (Claude Code, Codex CLI, OpenCode, Antigravity Desktop/IDE, custom s
 
 Events are idempotently upserted on `(harness, session_id, step_id)`.
 
+## Subscription ROI & Public Pricing Catalogs
+
+- **Harness-Scoped Subscriptions & Consumption Usage:** Set a subscription's **Harness Scope** in the **Subscriptions** tab (for example `agy` to cover `agy-cli`, `agy-desktop`, and `agy-ide`, or comma-separated harness names). Usage from unsubscribed harnesses (such as pay-as-you-go / work-plan `codex-cli` consumption) remains visible in Estimated Value and harness breakdowns, while **Net Value / ROI** only compares active subscription cost against usage actually covered by a subscription.
+- **Public Pricing Catalog Sync:** In the **Pricing & Rates** tab (or the unpriced-models banner), click **Sync Public Catalog** to preview and import rates from `models.dev`, Antigravity Usage Monitor (`pricing-catalog.json`), LiteLLM, or OpenRouter without overwriting manual rates unless you choose `update_changed` (which records a new effective date for today).
+- **Optional Scheduled Server Sync:** Set `PRICING_SYNC_SOURCES` on `token-ledger-server` (for example `models.dev,antigravity`) to sync automatically in the background (disabled by default):
+  - `PRICING_SYNC_SOURCES`: comma-separated source IDs (`models.dev`, `antigravity`, `litellm`, `openrouter`)
+  - `PRICING_SYNC_INTERVAL`: refresh interval (default `24h`, minimum `15m`)
+  - `PRICING_SYNC_SCOPE`: `used` (default), `major`, or `all`
+  - `PRICING_SYNC_MODE`: `add_missing` (default) or `update_changed`
+
 ## Local Development (`maru`)
 
 This repository includes a [Maru Runner](https://github.com/defenseunicorns/maru-runner) task file ([tasks.yaml](tasks.yaml)) for building components, running checks, and running the app locally:
@@ -175,10 +185,10 @@ maru run check
 # Build server, collector, Windows executables, and Helm chart archive
 maru run build
 
-# Start token-ledger-server locally with SQLite (defaults: http://127.0.0.1:8788, admin / dev-admin-password)
+# Start token-ledger-server locally with SQLite + automatic hot reload (HTML/CSS/JS live reload + Go rebuild/restart)
 maru run dev
 
-# Override dev variables if needed (or pass DEV_DISABLE_UI_AUTH=true)
+# Override dev variables if needed (pass DEV_HOT_RELOAD=false to disable hot reload)
 maru run dev --set DEV_LISTEN_ADDR=127.0.0.1:9090 --set DEV_DB_PATH=./data/custom.db
 ```
 

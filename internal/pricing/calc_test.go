@@ -116,3 +116,50 @@ func TestBillingCycleAndSubscriptionProration(t *testing.T) {
 		t.Fatalf("expected 125.0 for half November, got %v", gotHalf)
 	}
 }
+
+func TestSubscriptionHarnessScopingAndCoverage(t *testing.T) {
+	if !HarnessMatchesScope("agy", "agy-cli") || !HarnessMatchesScope("agy", "agy-desktop") || !HarnessMatchesScope("agy", "agy-ide") {
+		t.Fatal("expected agy scope to match all Antigravity harnesses")
+	}
+	if HarnessMatchesScope("agy", "codex-cli") {
+		t.Fatal("agy scope must not match codex-cli")
+	}
+	if !HarnessMatchesScope("agy-cli,codex-cli", "codex-cli") {
+		t.Fatal("expected comma-separated scope to match codex-cli")
+	}
+
+	sub := Subscription{
+		ID:              "google-pro",
+		Name:            "Google Pro",
+		Harness:         "agy",
+		MonthlyCostUSD:  20,
+		BillingCycleDay: 1,
+		StartedAt:       "2026-11-01",
+		EndedAt:         "2026-11-30",
+	}
+	if !SubscriptionCoversEvent(sub, "agy-cli", time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC)) {
+		t.Fatal("expected agy subscription to cover agy-cli event")
+	}
+	if !SubscriptionCoversEvent(sub, "agy-desktop", time.Date(2026, 11, 30, 23, 59, 0, 0, time.UTC)) {
+		t.Fatal("expected ended_at date to be inclusive")
+	}
+	if SubscriptionCoversEvent(sub, "codex-cli", time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC)) {
+		t.Fatal("expected agy subscription NOT to cover codex-cli consumption event")
+	}
+
+	subs := []Subscription{sub}
+	from := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	to := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	if got := SubscriptionCostInRange(subs, from, to, "agy-cli"); !almostEqual(got, 20.0, 1e-6) {
+		t.Fatalf("expected agy subscription cost 20.0 when filtering agy-cli, got %v", got)
+	}
+	if got := SubscriptionCostInRange(subs, from, to, "codex-cli"); got != 0 {
+		t.Fatalf("expected 0 subscription cost for codex-cli filter, got %v", got)
+	}
+	if cnt := ActiveSubscriptionsCountInRange(subs, from, to, "agy"); cnt != 1 {
+		t.Fatalf("expected 1 active subscription for agy filter, got %d", cnt)
+	}
+	if cnt := ActiveSubscriptionsCountInRange(subs, from, to, "codex-cli"); cnt != 0 {
+		t.Fatalf("expected 0 active subscriptions for codex-cli filter, got %d", cnt)
+	}
+}

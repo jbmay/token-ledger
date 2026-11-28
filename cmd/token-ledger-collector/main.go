@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -183,8 +184,18 @@ func runInit(args []string) {
 	allowHTTP := fs.Bool("allow-insecure-http", false, "allow plain http:// (local dev only)")
 	_ = fs.Parse(args)
 
-	if strings.TrimSpace(*serverURL) == "" {
+	rawURL := strings.TrimRight(strings.TrimSpace(*serverURL), "/")
+	if rawURL == "" {
 		fmt.Fprintln(os.Stderr, "error: --url is required (e.g. --url https://usage.example.com)")
+		os.Exit(2)
+	}
+	parsedURL, err := url.Parse(rawURL)
+	if err != nil || (parsedURL.Scheme != "https" && parsedURL.Scheme != "http") || parsedURL.Host == "" {
+		fmt.Fprintf(os.Stderr, "error: invalid --url %q\n", rawURL)
+		os.Exit(2)
+	}
+	if parsedURL.Scheme == "http" && !*allowHTTP {
+		fmt.Fprintln(os.Stderr, "error: refusing plain http:// server URL; use https:// or pass --allow-insecure-http for local dev")
 		os.Exit(2)
 	}
 	if strings.TrimSpace(*apiKey) == "" && strings.TrimSpace(*apiKeyFile) == "" {
@@ -197,7 +208,7 @@ func runInit(args []string) {
 		h, _ = os.Hostname()
 	}
 	cfg := collector.Config{
-		ServerURL:         strings.TrimRight(strings.TrimSpace(*serverURL), "/"),
+		ServerURL:         rawURL,
 		APIKey:            strings.TrimSpace(*apiKey),
 		APIKeyFile:        strings.TrimSpace(*apiKeyFile),
 		HostID:            h,

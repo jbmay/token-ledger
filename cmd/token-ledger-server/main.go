@@ -109,7 +109,28 @@ func main() {
 		os.Exit(1)
 	}
 
-	srv := server.New(st, authMgr)
+	devStaticDir := strings.TrimSpace(os.Getenv("DEV_STATIC_DIR"))
+	srv := server.NewWithOptions(st, authMgr, server.Options{
+		DevStaticDir: devStaticDir,
+		ShutdownCh:   ctx.Done(),
+	})
+	if syncSources := splitCSV(os.Getenv("PRICING_SYNC_SOURCES")); len(syncSources) > 0 {
+		interval := 24 * time.Hour
+		if rawInt := strings.TrimSpace(os.Getenv("PRICING_SYNC_INTERVAL")); rawInt != "" {
+			if parsed, parseErr := time.ParseDuration(rawInt); parseErr == nil {
+				interval = parsed
+			} else {
+				logger.Warn("invalid PRICING_SYNC_INTERVAL, using 24h", "value", rawInt, "error", parseErr)
+			}
+		}
+		if interval < 15*time.Minute {
+			interval = 15 * time.Minute
+		}
+		syncScope := envOr("PRICING_SYNC_SCOPE", "used")
+		syncMode := envOr("PRICING_SYNC_MODE", "add_missing")
+		go runBackgroundPricingSync(ctx, logger, srv, syncSources, interval, syncScope, syncMode)
+	}
+
 	httpSrv := &http.Server{
 		Addr:              addr,
 		Handler:           srv,
@@ -127,6 +148,7 @@ func main() {
 			"dialect", st.Dialect(),
 			"password_auth", authMgr.PasswordEnabled(),
 			"oidc_auth", authMgr.OIDCEnabled(),
+			"dev_static_dir", devStaticDir,
 		)
 		if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
@@ -144,6 +166,57 @@ func main() {
 		if err != nil {
 			logger.Error("server exited with error", "error", err)
 			os.Exit(1)
+		}
+	}
+}
+
+func runBackgroundPricingSync(
+	ctx context.Context,
+	logger *slog.Logger,
+	srv *server.Server,
+	sources []string,
+	interval time.Duration,
+	scope string,
+	mode string,
+) {
+	syncOnce := func() {
+		syncCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+		defer cancel()
+		res, err := srv.SyncCatalog(syncCtx, server.CatalogSyncRequest{
+			Sources: sources,
+			Scope:   scope,
+			Mode:    mode,
+		})
+		if err != nil {
+			logger.Warn("background pricing catalog sync failed", "sources", sources, "error", err)
+			return
+		}
+		logger.Info("background pricing catalog sync complete",
+			"sources", res.Sources,
+			"added", res.Added,
+			"updated", res.Updated,
+			"unchanged", res.Unchanged,
+			"unmatched", len(res.UnmatchedModels),
+		)
+	}
+
+	timer := time.NewTimer(2 * time.Second)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return
+	case <-timer.C:
+		syncOnce()
+	}
+
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			syncOnce()
 		}
 	}
 }

@@ -26,10 +26,15 @@ type dashboardKPIs struct {
 	TotalTokens              int64   `json:"total_tokens"`
 	ActiveUSD                float64 `json:"active_usd"`
 	ActiveCredits            float64 `json:"active_credits"`
+	CoveredActiveUSD         float64 `json:"covered_active_usd"`
+	UncoveredActiveUSD       float64 `json:"uncovered_active_usd"`
+	CoveredSteps             int64   `json:"covered_steps"`
+	UncoveredSteps           int64   `json:"uncovered_steps"`
 	DirectAPIUSD             float64 `json:"direct_api_usd"`
 	CreditConsumptionUSD     float64 `json:"credit_consumption_usd"`
 	CreditConsumptionCredits float64 `json:"credit_consumption_credits"`
 	SubscriptionCostUSD      float64 `json:"subscription_cost_usd"`
+	ActiveSubscriptionsCount int     `json:"active_subscriptions_count"`
 	NetSavingsUSD            float64 `json:"net_savings_usd"`
 	ROIMultiplier            float64 `json:"roi_multiplier"`
 	PricedSteps              int64   `json:"priced_steps"`
@@ -43,12 +48,14 @@ type breakdownRow struct {
 	CacheReadTokens  int64   `json:"cache_read_tokens"`
 	CacheWriteTokens int64   `json:"cache_write_tokens"`
 	OutputTokens     int64   `json:"output_tokens"`
+	ThinkingTokens   int64   `json:"thinking_tokens"`
 	TotalTokens      int64   `json:"total_tokens"`
 	ActiveUSD        float64 `json:"active_usd"`
 	ActiveCredits    float64 `json:"active_credits"`
 	DirectAPIUSD     float64 `json:"direct_api_usd"`
 	CreditUSD        float64 `json:"credit_usd"`
 	Priced           bool    `json:"priced"`
+	Covered          bool    `json:"covered"`
 }
 
 type timeBucket struct {
@@ -58,6 +65,7 @@ type timeBucket struct {
 	CacheReadTokens  int64   `json:"cache_read_tokens"`
 	CacheWriteTokens int64   `json:"cache_write_tokens"`
 	OutputTokens     int64   `json:"output_tokens"`
+	ThinkingTokens   int64   `json:"thinking_tokens"`
 	TotalTokens      int64   `json:"total_tokens"`
 	ActiveUSD        float64 `json:"active_usd"`
 	DirectAPIUSD     float64 `json:"direct_api_usd"`
@@ -259,6 +267,7 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 		row.CacheReadTokens += rec.CacheReadTokens
 		row.CacheWriteTokens += rec.CacheWriteTokens
 		row.OutputTokens += rec.OutputTokens
+		row.ThinkingTokens += rec.ThinkingTokens
 		row.TotalTokens += rec.InputTokens + rec.CacheReadTokens + rec.CacheWriteTokens + rec.OutputTokens
 		row.ActiveUSD += actRes.USD
 		row.ActiveCredits += actRes.Credits
@@ -310,6 +319,15 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 		kpis.CreditConsumptionUSD += crRes.USD
 		kpis.CreditConsumptionCredits += crRes.Credits
 
+		covered := pricing.SubscriptionsCoverEvent(subs, rec.Harness, rec.OccurredAt)
+		if covered {
+			kpis.CoveredSteps++
+			kpis.CoveredActiveUSD += actRes.USD
+		} else {
+			kpis.UncoveredSteps++
+			kpis.UncoveredActiveUSD += actRes.USD
+		}
+
 		if actRes.Matched {
 			kpis.PricedSteps++
 		} else {
@@ -331,6 +349,15 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 
 		addBreakdown(byModel, rec.Model, rec, actRes, dirRes, crRes)
 		addBreakdown(byHarness, rec.Harness, rec, actRes, dirRes, crRes)
+		if covered {
+			hKey := rec.Harness
+			if hKey == "" {
+				hKey = "(none)"
+			}
+			if row := byHarness[hKey]; row != nil {
+				row.Covered = true
+			}
+		}
 		addBreakdown(byHost, rec.HostID, rec, actRes, dirRes, crRes)
 		addBreakdown(byProject, rec.Project, rec, actRes, dirRes, crRes)
 
@@ -345,6 +372,7 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 		tb.CacheReadTokens += rec.CacheReadTokens
 		tb.CacheWriteTokens += rec.CacheWriteTokens
 		tb.OutputTokens += rec.OutputTokens
+		tb.ThinkingTokens += rec.ThinkingTokens
 		tb.TotalTokens += totalTok
 		tb.ActiveUSD += actRes.USD
 		tb.DirectAPIUSD += dirRes.USD
@@ -365,15 +393,21 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	}
 	if !effFrom.IsZero() && effTo.After(effFrom) {
 		kpis.SubscriptionCostUSD = pricing.SubscriptionCostInRange(subs, effFrom, effTo, filter.Harness)
+		kpis.ActiveSubscriptionsCount = pricing.ActiveSubscriptionsCountInRange(subs, effFrom, effTo, filter.Harness)
 	}
 	kpis.ActiveUSD = roundMoney(kpis.ActiveUSD)
 	kpis.ActiveCredits = roundMoney(kpis.ActiveCredits)
+	kpis.CoveredActiveUSD = roundMoney(kpis.CoveredActiveUSD)
+	kpis.UncoveredActiveUSD = roundMoney(kpis.UncoveredActiveUSD)
 	kpis.DirectAPIUSD = roundMoney(kpis.DirectAPIUSD)
 	kpis.CreditConsumptionUSD = roundMoney(kpis.CreditConsumptionUSD)
 	kpis.CreditConsumptionCredits = roundMoney(kpis.CreditConsumptionCredits)
-	kpis.NetSavingsUSD = roundMoney(kpis.ActiveUSD - kpis.SubscriptionCostUSD)
 	if kpis.SubscriptionCostUSD > 0 {
-		kpis.ROIMultiplier = math.Round((kpis.ActiveUSD/kpis.SubscriptionCostUSD)*100) / 100
+		kpis.NetSavingsUSD = roundMoney(kpis.CoveredActiveUSD - kpis.SubscriptionCostUSD)
+		kpis.ROIMultiplier = math.Round((kpis.CoveredActiveUSD/kpis.SubscriptionCostUSD)*100) / 100
+	} else {
+		kpis.NetSavingsUSD = 0
+		kpis.ROIMultiplier = 0
 	}
 
 	sortBreakdown := func(m map[string]*breakdownRow) []breakdownRow {

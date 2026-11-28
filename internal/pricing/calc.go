@@ -232,6 +232,127 @@ func BillingCycleWindow(ref time.Time, billingDay int) (time.Time, time.Time) {
 	return start, end
 }
 
+// HarnessMatchesScope checks whether a recorded event harness matches a configured
+// subscription or filter scope. Empty or "all" scopes match every harness; comma-separated
+// scopes match any listed entry; and the "agy" family matches agy-cli, agy-desktop, and agy-ide.
+func HarnessMatchesScope(scope, harness string) bool {
+	sc := strings.ToLower(strings.TrimSpace(scope))
+	h := strings.ToLower(strings.TrimSpace(harness))
+	if sc == "" || sc == "all" {
+		return true
+	}
+	if h == "" {
+		return false
+	}
+	for _, rawPart := range strings.Split(sc, ",") {
+		part := strings.TrimSpace(rawPart)
+		if part == "" {
+			continue
+		}
+		if part == "all" || part == h {
+			return true
+		}
+		if part == "agy" && (h == "agy" || h == "agy-cli" || h == "agy-desktop" || h == "agy-ide") {
+			return true
+		}
+	}
+	return false
+}
+
+// SubscriptionCoversEvent reports whether sub actively covers an invocation for (harness, at).
+func SubscriptionCoversEvent(sub Subscription, harness string, at time.Time) bool {
+	if sub.MonthlyCostUSD <= 0 {
+		return false
+	}
+	if !HarnessMatchesScope(sub.Harness, harness) {
+		return false
+	}
+	subStart, err := time.Parse("2006-01-02", strings.TrimSpace(sub.StartedAt))
+	if err != nil {
+		return false
+	}
+	atUTC := at.UTC()
+	if atUTC.Before(subStart.UTC()) {
+		return false
+	}
+	if strings.TrimSpace(sub.EndedAt) != "" {
+		parsed, err := time.Parse("2006-01-02", strings.TrimSpace(sub.EndedAt))
+		if err != nil {
+			return false
+		}
+		// EndedAt is inclusive of that calendar date.
+		subEnd := parsed.UTC().AddDate(0, 0, 1)
+		if !atUTC.Before(subEnd) {
+			return false
+		}
+	}
+	return true
+}
+
+// SubscriptionsCoverEvent reports whether any configured subscription covers (harness, at).
+func SubscriptionsCoverEvent(subs []Subscription, harness string, at time.Time) bool {
+	for _, s := range subs {
+		if SubscriptionCoversEvent(s, harness, at) {
+			return true
+		}
+	}
+	return false
+}
+
+func subscriptionOverlapsRange(s Subscription, fromUTC, toUTC time.Time, hf string) (time.Time, time.Time, bool) {
+	if s.MonthlyCostUSD <= 0 {
+		return time.Time{}, time.Time{}, false
+	}
+	if hf != "" && !HarnessMatchesScope(s.Harness, hf) && !HarnessMatchesScope(hf, s.Harness) {
+		return time.Time{}, time.Time{}, false
+	}
+	subStart, err := time.Parse("2006-01-02", strings.TrimSpace(s.StartedAt))
+	if err != nil {
+		return time.Time{}, time.Time{}, false
+	}
+	subStart = subStart.UTC()
+	var subEnd time.Time
+	hasEnd := false
+	if strings.TrimSpace(s.EndedAt) != "" {
+		if parsed, err := time.Parse("2006-01-02", strings.TrimSpace(s.EndedAt)); err == nil {
+			// EndedAt is inclusive of that calendar date.
+			subEnd = parsed.UTC().AddDate(0, 0, 1)
+			hasEnd = true
+		}
+	}
+
+	winStart := fromUTC
+	if subStart.After(winStart) {
+		winStart = subStart
+	}
+	winEnd := toUTC
+	if hasEnd && subEnd.Before(winEnd) {
+		winEnd = subEnd
+	}
+	if !winEnd.After(winStart) {
+		return time.Time{}, time.Time{}, false
+	}
+	return winStart, winEnd, true
+}
+
+// ActiveSubscriptionsCountInRange counts subscriptions active during [from, to) UTC
+// whose scope overlaps harnessFilter.
+func ActiveSubscriptionsCountInRange(subs []Subscription, from, to time.Time, harnessFilter string) int {
+	fromUTC := from.UTC()
+	toUTC := to.UTC()
+	if !toUTC.After(fromUTC) {
+		return 0
+	}
+	hf := strings.ToLower(strings.TrimSpace(harnessFilter))
+	count := 0
+	for _, s := range subs {
+		if _, _, ok := subscriptionOverlapsRange(s, fromUTC, toUTC, hf); ok {
+			count++
+		}
+	}
+	return count
+}
+
 // SubscriptionCostInRange calculates the total pro-rated subscription spend across
 // [from, to) UTC for all subscriptions matching harnessFilter ("" matches all).
 // When [from, to) matches a full calendar/billing month (same day-of-month, +1 month)
@@ -247,36 +368,8 @@ func SubscriptionCostInRange(subs []Subscription, from, to time.Time, harnessFil
 
 	var total float64
 	for _, s := range subs {
-		if s.MonthlyCostUSD <= 0 {
-			continue
-		}
-		if hf != "" && s.Harness != "" && strings.ToLower(strings.TrimSpace(s.Harness)) != hf {
-			continue
-		}
-		subStart, err := time.Parse("2006-01-02", strings.TrimSpace(s.StartedAt))
-		if err != nil {
-			continue
-		}
-		subStart = subStart.UTC()
-		var subEnd time.Time
-		hasEnd := false
-		if strings.TrimSpace(s.EndedAt) != "" {
-			if parsed, err := time.Parse("2006-01-02", strings.TrimSpace(s.EndedAt)); err == nil {
-				// EndedAt is inclusive of that calendar date.
-				subEnd = parsed.UTC().AddDate(0, 0, 1)
-				hasEnd = true
-			}
-		}
-
-		winStart := fromUTC
-		if subStart.After(winStart) {
-			winStart = subStart
-		}
-		winEnd := toUTC
-		if hasEnd && subEnd.Before(winEnd) {
-			winEnd = subEnd
-		}
-		if !winEnd.After(winStart) {
+		winStart, winEnd, ok := subscriptionOverlapsRange(s, fromUTC, toUTC, hf)
+		if !ok {
 			continue
 		}
 

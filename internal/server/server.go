@@ -28,19 +28,31 @@ const (
 
 // Server serves the ingest API, dashboard API, auth endpoints, and embedded SPA.
 type Server struct {
-	store       *store.Store
-	auth        *auth.Manager
-	mux         *http.ServeMux
-	ingestLimit *tokenBucketLimiter
+	store              *store.Store
+	auth               *auth.Manager
+	mux                *http.ServeMux
+	ingestLimit        *tokenBucketLimiter
+	catalogHTTPClient  *http.Client
+	catalogURLOverride map[string]string
+	devReloader        *devReloader
 }
 
 // New wires all HTTP routes and middleware.
 func New(st *store.Store, authMgr *auth.Manager) *Server {
+	return NewWithOptions(st, authMgr, Options{})
+}
+
+// NewWithOptions wires all HTTP routes and middleware with optional dev hot reload support.
+func NewWithOptions(st *store.Store, authMgr *auth.Manager, opts Options) *Server {
 	s := &Server{
-		store:       st,
-		auth:        authMgr,
-		mux:         http.NewServeMux(),
-		ingestLimit: newTokenBucketLimiter(600, 300), // 10 req/sec sustained, 300 burst per token (supports large initial backfills)
+		store:             st,
+		auth:              authMgr,
+		mux:               http.NewServeMux(),
+		ingestLimit:       newTokenBucketLimiter(600, 300), // 10 req/sec sustained, 300 burst per token (supports large initial backfills)
+		catalogHTTPClient: &http.Client{Timeout: 20 * time.Second},
+	}
+	if strings.TrimSpace(opts.DevStaticDir) != "" {
+		s.devReloader = newDevReloader(opts.DevStaticDir, opts.ShutdownCh)
 	}
 	s.registerRoutes()
 	return s
@@ -88,6 +100,8 @@ func (s *Server) registerRoutes() {
 
 	s.mux.Handle("GET /api/pricing/export", s.requireUIAuth(http.HandlerFunc(s.handleExportPricing)))
 	s.mux.Handle("POST /api/pricing/import", s.requireUIAuth(http.HandlerFunc(s.handleImportPricing)))
+	s.mux.Handle("GET /api/pricing/catalog/sources", s.requireUIAuth(http.HandlerFunc(s.handleListCatalogSources)))
+	s.mux.Handle("POST /api/pricing/catalog/sync", s.requireUIAuth(http.HandlerFunc(s.handleSyncCatalog)))
 
 	s.mux.Handle("GET /api/subscriptions", s.requireUIAuth(http.HandlerFunc(s.handleListSubscriptions)))
 	s.mux.Handle("POST /api/subscriptions", s.requireUIAuth(http.HandlerFunc(s.handleUpsertSubscription)))
@@ -97,6 +111,25 @@ func (s *Server) registerRoutes() {
 	s.mux.Handle("POST /api/tokens", s.requireUIAuth(http.HandlerFunc(s.handleCreateToken)))
 	s.mux.Handle("POST /api/tokens/{id}/revoke", s.requireUIAuth(http.HandlerFunc(s.handleRevokeToken)))
 	s.mux.Handle("DELETE /api/tokens/{id}", s.requireUIAuth(http.HandlerFunc(s.handleDeleteToken)))
+
+	if s.devReloader != nil {
+		s.mux.HandleFunc("GET /__dev/reload.js", s.devReloader.serveScript)
+		s.mux.HandleFunc("GET /__dev/reload", s.devReloader.serveSSE)
+		diskSrv := http.FileServer(http.Dir(s.devReloader.dir))
+		s.mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasPrefix(r.URL.Path, "/api/") {
+				writeError(w, http.StatusNotFound, "not found")
+				return
+			}
+			w.Header().Set("Cache-Control", "no-store")
+			if r.URL.Path == "/" || r.URL.Path == "/index.html" {
+				s.devReloader.serveIndex(w, r)
+				return
+			}
+			diskSrv.ServeHTTP(w, r)
+		})
+		return
+	}
 
 	// Embedded static Web UI.
 	staticFS, err := fs.Sub(web.StaticFS, "static")

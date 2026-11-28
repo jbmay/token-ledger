@@ -139,8 +139,13 @@ func (s *Store) QueryUsage(ctx context.Context, f UsageFilter) ([]UsageRecord, e
 		args = append(args, s.dbTime(f.To))
 	}
 	if v := strings.ToLower(strings.TrimSpace(f.Harness)); v != "" {
-		conds = append(conds, "harness = ?")
-		args = append(args, v)
+		if v == "agy" {
+			conds = append(conds, "harness IN (?, ?, ?)")
+			args = append(args, "agy-cli", "agy-desktop", "agy-ide")
+		} else {
+			conds = append(conds, "harness = ?")
+			args = append(args, v)
+		}
 	}
 	if v := strings.TrimSpace(f.HostID); v != "" {
 		conds = append(conds, "host_id = ?")

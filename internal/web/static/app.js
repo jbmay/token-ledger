@@ -5,12 +5,26 @@ import {
   renderHorizontalBreakdown,
   renderLegend,
   renderTokenChart,
+  renderTokenDonut,
 } from './charts.js';
+
+const TOKEN_SERIES = [
+  { key: 'cache_read', label: 'Cache Read', field: 'cache_read_tokens', color: '#6366f1' },
+  { key: 'input', label: 'Input', field: 'input_tokens', color: '#3b82f6' },
+  { key: 'cache_write', label: 'Cache Write', field: 'cache_write_tokens', color: '#f59e0b' },
+  { key: 'output', label: 'Output', field: 'output_tokens', color: '#10b981' },
+];
+const SHARE_PALETTE = ['#3b82f6', '#6366f1', '#10b981', '#f59e0b', '#8b5cf6', '#ec4899', '#64748b'];
 
 const state = {
   auth: null,
   activeTab: 'overview',
   activeBreakdown: 'by_model',
+  tokenChartMode: 'bars',
+  hiddenTokenSeries: new Set(),
+  tokenShareBy: 'by_model',
+  breakdownMetric: 'usd',
+  selectedModel: '',
   dashboard: null,
   profiles: [],
   rates: [],
@@ -70,8 +84,9 @@ async function api(path, opts = {}) {
 }
 
 // --- Modal helpers ---
-function openModal(title, contentNode) {
+function openModal(title, contentNode, wide = false) {
   $('modal-title').textContent = title;
+  document.querySelector('.modal-card')?.classList.toggle('modal-wide', Boolean(wide));
   clearEl($('modal-body'));
   $('modal-body').appendChild(contentNode);
   $('modal-backdrop').classList.remove('hidden');
@@ -179,14 +194,74 @@ function computeBillingCycleBounds(billingDay, offsetMonths = 0) {
   return { start, end };
 }
 
+function harnessMatchesScope(scope, harness) {
+  const sc = String(scope || '').trim().toLowerCase();
+  const h = String(harness || '').trim().toLowerCase();
+  if (!sc || sc === 'all') return true;
+  if (!h) return false;
+  for (const raw of sc.split(',')) {
+    const part = raw.trim();
+    if (!part) continue;
+    if (part === 'all' || part === h) return true;
+    if (part === 'agy' && (h === 'agy' || h === 'agy-cli' || h === 'agy-desktop' || h === 'agy-ide')) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function getActiveBillingDay() {
   const subs = state.dashboard?.subscriptions || state.subscriptions || [];
   const harness = $('filter-harness').value;
-  const match = subs.find((s) => !s.ended_at && (!harness || !s.harness || s.harness === harness)) || subs[0];
+  const match = subs.find(
+    (s) => !s.ended_at && (!harness || harnessMatchesScope(s.harness, harness) || harnessMatchesScope(harness, s.harness))
+  ) || subs[0];
   return match?.billing_cycle_day || 1;
 }
 
+function svgDot(color) {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  s.setAttribute('viewBox', '0 0 10 10');
+  s.setAttribute('width', '9');
+  s.setAttribute('height', '9');
+  s.setAttribute('class', 'legend-swatch');
+  const c = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+  c.setAttribute('cx', '5');
+  c.setAttribute('cy', '5');
+  c.setAttribute('r', '4.5');
+  c.setAttribute('fill', color);
+  s.appendChild(c);
+  return s;
+}
+
+function toggleTokenSeries(key) {
+  if (state.hiddenTokenSeries.has(key)) {
+    state.hiddenTokenSeries.delete(key);
+  } else {
+    const remaining = TOKEN_SERIES.filter((s) => s.key !== key && !state.hiddenTokenSeries.has(s.key));
+    if (remaining.length === 0) {
+      state.hiddenTokenSeries.clear();
+    } else {
+      state.hiddenTokenSeries.add(key);
+    }
+  }
+  renderTokenCharts();
+  renderBreakdown();
+}
+
+function syncModelChip() {
+  const chip = $('active-model-chip');
+  if (!chip) return;
+  if (state.selectedModel) {
+    chip.textContent = `Model: ${state.selectedModel} ×`;
+    chip.classList.remove('hidden');
+  } else {
+    chip.classList.add('hidden');
+  }
+}
+
 function buildQueryParams() {
+  syncModelChip();
   const params = new URLSearchParams();
   const preset = $('filter-preset').value;
   const now = new Date();
@@ -220,6 +295,7 @@ function buildQueryParams() {
   if ($('filter-harness').value) params.set('harness', $('filter-harness').value);
   if ($('filter-host').value) params.set('host_id', $('filter-host').value);
   if ($('filter-project').value) params.set('project', $('filter-project').value);
+  if (state.selectedModel) params.set('model', state.selectedModel);
   params.set('granularity', $('filter-granularity').value);
   return params;
 }
@@ -253,7 +329,15 @@ async function loadDashboard() {
       null,
       data.active_profile?.id || ''
     );
-    syncSelectOptions($('filter-harness'), data.filters?.harnesses || [], 'All harnesses');
+    const rawHarnesses = data.filters?.harnesses || [];
+    const harnessOptions = [];
+    if (rawHarnesses.some((h) => /^agy-/i.test(h))) {
+      harnessOptions.push({ value: 'agy', label: 'agy (all Antigravity)' });
+    }
+    for (const h of rawHarnesses) {
+      if (h !== 'agy') harnessOptions.push({ value: h, label: h });
+    }
+    syncSelectOptions($('filter-harness'), harnessOptions, 'All harnesses');
     syncSelectOptions($('filter-host'), data.filters?.hosts || [], 'All hosts');
     syncSelectOptions($('filter-project'), data.filters?.projects || [], 'All projects');
 
@@ -278,9 +362,15 @@ function renderOverview() {
 
   $('kpi-active-label').textContent = `${activeProf.name} Value`;
   $('kpi-active-usd').textContent = fmtUSD(k.active_usd);
-  $('kpi-active-sub').textContent = k.active_credits > 0
-    ? `${k.active_credits.toLocaleString(undefined, { maximumFractionDigits: 1 })} credits · ${k.priced_steps}/${k.total_steps} steps priced`
-    : `${k.priced_steps}/${k.total_steps} steps priced`;
+  const subParts = [];
+  if (k.active_credits > 0) {
+    subParts.push(`${k.active_credits.toLocaleString(undefined, { maximumFractionDigits: 1 })} credits`);
+  }
+  if (k.covered_active_usd > 0 && k.uncovered_active_usd > 0) {
+    subParts.push(`Sub-covered ${fmtUSD(k.covered_active_usd)}`, `Consumption ${fmtUSD(k.uncovered_active_usd)}`);
+  }
+  subParts.push(`${k.priced_steps}/${k.total_steps} steps priced`);
+  $('kpi-active-sub').textContent = subParts.join(' · ');
 
   $('kpi-compare-val').textContent = `${fmtUSD(k.direct_api_usd)} / ${fmtUSD(k.credit_consumption_usd)}`;
   $('kpi-compare-sub').textContent = k.credit_consumption_credits > 0
@@ -288,8 +378,9 @@ function renderOverview() {
     : 'Direct API vs Credit Consumption';
 
   $('kpi-sub-usd').textContent = fmtUSD(k.subscription_cost_usd);
+  const subCount = k.active_subscriptions_count || 0;
   $('kpi-sub-note').textContent = d.subscriptions?.length
-    ? `${d.subscriptions.length} subscription(s) tracked`
+    ? `${subCount} active subscription(s) in filter`
     : 'Add a subscription in the Subscriptions tab';
 
   const roiEl = $('kpi-roi-val');
@@ -298,10 +389,16 @@ function renderOverview() {
     const sign = k.net_savings_usd >= 0 ? '+' : '-';
     roiEl.textContent = `${sign}${fmtUSD(Math.abs(k.net_savings_usd))}`;
     roiEl.classList.add(k.net_savings_usd >= 0 ? 'positive' : 'negative');
-    $('kpi-roi-sub').textContent = `${k.roi_multiplier.toFixed(2)}x subscription value`;
+    let roiText = `${k.roi_multiplier.toFixed(2)}x on ${fmtUSD(k.covered_active_usd)} covered`;
+    if (k.uncovered_active_usd > 0) {
+      roiText += ` · ${fmtUSD(k.uncovered_active_usd)} non-sub excluded`;
+    }
+    $('kpi-roi-sub').textContent = roiText;
   } else {
     roiEl.textContent = '—';
-    $('kpi-roi-sub').textContent = 'No active subscription in range';
+    $('kpi-roi-sub').textContent = k.uncovered_active_usd > 0
+      ? 'Consumption / pay-as-you-go only (no subscription)'
+      : 'No active subscription in range';
   }
 
   $('kpi-tokens').textContent = fmtTokens(k.total_tokens);
@@ -313,9 +410,16 @@ function renderOverview() {
   if (d.unpriced_models && d.unpriced_models.length > 0) {
     banner.classList.remove('hidden');
     banner.appendChild(
-      el('div', {
-        text: `${d.unpriced_models.length} model(s) have no matching rate card in "${activeProf.name}" (${k.unpriced_steps} steps excluded from USD total):`,
-      })
+      el('div', { class: 'row-between' }, [
+        el('span', {
+          text: `${d.unpriced_models.length} model(s) have no matching rate card in "${activeProf.name}" (${k.unpriced_steps} steps excluded from USD total):`,
+        }),
+        el('button', {
+          class: 'btn btn-secondary btn-sm',
+          text: 'Sync Public Catalog',
+          onclick: () => void openCatalogSyncModal(activeProf.id),
+        }),
+      ])
     );
     const list = el('div', { class: 'unpriced-list' });
     for (const u of d.unpriced_models) {
@@ -337,27 +441,229 @@ function renderOverview() {
 
   // Charts.
   renderLegend($('cost-chart-legend'), [
-    { label: 'Direct API ($)', color: '#3b82f6' },
-    { label: 'Credit Consumption ($)', color: '#10b981' },
+    { key: 'direct', label: 'Direct API ($)', color: '#3b82f6' },
+    { key: 'credit', label: 'Credit Consumption ($)', color: '#10b981' },
   ]);
   renderCostChart($('cost-chart'), d.timeseries || []);
 
-  renderLegend($('token-chart-legend'), [
-    { label: 'Input', color: '#3b82f6' },
-    { label: 'Cache Read', color: '#6366f1' },
-    { label: 'Output', color: '#10b981' },
-  ]);
-  renderTokenChart($('token-chart'), d.timeseries || []);
-
+  renderTokenCharts();
   renderBreakdown();
+}
+
+function renderTokenCharts() {
+  const d = state.dashboard;
+  if (!d) return;
+
+  if (state.tokenChartMode === 'cache_rate') {
+    renderLegend($('token-chart-legend'), [{ key: 'cache_rate', label: 'Cache Hit %', color: '#6366f1' }]);
+  } else {
+    renderLegend($('token-chart-legend'), TOKEN_SERIES, {
+      hiddenKeys: state.hiddenTokenSeries,
+      onToggle: toggleTokenSeries,
+    });
+  }
+  renderTokenChart($('token-chart'), d.timeseries || [], {
+    mode: state.tokenChartMode,
+    hiddenSeries: state.hiddenTokenSeries,
+  });
+
+  // Composition donut.
+  const k = d.kpis || {};
+  const hitDenom = (k.input_tokens || 0) + (k.cache_read_tokens || 0);
+  const hitPct = hitDenom > 0 ? (((k.cache_read_tokens || 0) / hitDenom) * 100).toFixed(1) : '0.0';
+  const metaParts = [`Cache Hit ${hitPct}%`];
+  if ((k.thinking_tokens || 0) > 0) metaParts.push(`${fmtTokens(k.thinking_tokens)} thinking`);
+  $('token-composition-meta').textContent = metaParts.join(' · ');
+
+  const allTotal = TOKEN_SERIES.reduce((acc, s) => acc + (k[s.field] || 0), 0);
+  const compSlices = TOKEN_SERIES
+    .filter((s) => !state.hiddenTokenSeries.has(s.key))
+    .map((s) => {
+      const val = k[s.field] || 0;
+      const pct = allTotal > 0 ? ((val / allTotal) * 100).toFixed(1) : '0.0';
+      return {
+        key: s.key,
+        label: s.label,
+        value: val,
+        color: s.color,
+        tooltip: `${s.label}: ${fmtTokens(val)} (${pct}% of total) — click to toggle`,
+      };
+    });
+  renderTokenDonut($('token-composition-chart'), compSlices, {
+    centerTitle: 'Tokens',
+    centerSub: `${hitPct}% cached`,
+    onSelect: (sl) => toggleTokenSeries(sl.key),
+  });
+
+  const compLegend = $('token-composition-legend');
+  clearEl(compLegend);
+  for (const s of TOKEN_SERIES) {
+    const val = k[s.field] || 0;
+    const pct = allTotal > 0 ? ((val / allTotal) * 100).toFixed(1) : '0.0';
+    const isHidden = state.hiddenTokenSeries.has(s.key);
+    compLegend.appendChild(
+      el('button', {
+        type: 'button',
+        class: `donut-legend-row${isHidden ? ' muted-off' : ''}`,
+        onclick: () => toggleTokenSeries(s.key),
+      }, [
+        el('span', { class: 'donut-legend-left' }, [svgDot(s.color), el('span', { class: 'donut-legend-name', text: s.label })]),
+        el('span', { class: 'donut-legend-val', text: `${fmtTokens(val)} (${pct}%)` }),
+      ])
+    );
+  }
+
+  // Share donut (By Model / By Harness).
+  const shareRows = [...(d[state.tokenShareBy] || [])].sort((a, b) => (b.total_tokens || 0) - (a.total_tokens || 0));
+  const totalShareTokens = shareRows.reduce((acc, r) => acc + (r.total_tokens || 0), 0);
+  const topRows = shareRows.slice(0, 6);
+  const shareSlices = topRows.map((r, idx) => {
+    const pct = totalShareTokens > 0 ? (((r.total_tokens || 0) / totalShareTokens) * 100).toFixed(1) : '0.0';
+    return {
+      key: r.key,
+      label: r.key,
+      value: r.total_tokens || 0,
+      color: SHARE_PALETTE[idx % SHARE_PALETTE.length],
+      clickable: r.key !== '(none)',
+      tooltip: `${r.key}\n${fmtTokens(r.total_tokens)} (${pct}%) · ${r.steps} steps${r.key !== '(none)' ? '\nClick to filter dashboard' : ''}`,
+    };
+  });
+  if (shareRows.length > 6) {
+    const otherTok = shareRows.slice(6).reduce((acc, r) => acc + (r.total_tokens || 0), 0);
+    const otherSteps = shareRows.slice(6).reduce((acc, r) => acc + (r.steps || 0), 0);
+    if (otherTok > 0) {
+      const pct = totalShareTokens > 0 ? ((otherTok / totalShareTokens) * 100).toFixed(1) : '0.0';
+      shareSlices.push({
+        key: '__other__',
+        label: `Other (${shareRows.length - 6})`,
+        value: otherTok,
+        color: '#64748b',
+        clickable: false,
+        tooltip: `Other ${shareRows.length - 6} group(s): ${fmtTokens(otherTok)} (${pct}%) · ${otherSteps} steps`,
+      });
+    }
+  }
+
+  const onSelectShare = (sl) => {
+    if (!sl || !sl.clickable) return;
+    if (state.tokenShareBy === 'by_model') {
+      state.selectedModel = state.selectedModel === sl.key ? '' : sl.key;
+      syncModelChip();
+      void loadDashboard();
+    } else if (state.tokenShareBy === 'by_harness') {
+      const sel = $('filter-harness');
+      sel.value = sel.value === sl.key ? '' : sl.key;
+      void loadDashboard();
+    }
+  };
+
+  renderTokenDonut($('token-share-chart'), shareSlices, {
+    centerTitle: state.tokenShareBy === 'by_model' ? 'Models' : 'Harnesses',
+    centerSub: `${shareRows.length} group(s)`,
+    onSelect: onSelectShare,
+  });
+
+  const shareLegend = $('token-share-legend');
+  clearEl(shareLegend);
+  if (shareSlices.length === 0) {
+    shareLegend.appendChild(el('span', { class: 'muted small', text: 'No share data in range.' }));
+  } else {
+    for (const sl of shareSlices) {
+      const pct = totalShareTokens > 0 ? ((sl.value / totalShareTokens) * 100).toFixed(1) : '0.0';
+      shareLegend.appendChild(
+        el('button', {
+          type: 'button',
+          class: 'donut-legend-row',
+          onclick: () => onSelectShare(sl),
+        }, [
+          el('span', { class: 'donut-legend-left' }, [svgDot(sl.color), el('span', { class: 'donut-legend-name mono', text: sl.label })]),
+          el('span', { class: 'donut-legend-val', text: `${fmtTokens(sl.value)} (${pct}%)` }),
+        ])
+      );
+    }
+  }
+}
+
+function breakdownMetricScore(r, metric, visibleSeries) {
+  switch (metric) {
+    case 'tokens':
+      return visibleSeries.reduce((acc, s) => acc + (r[s.field] || 0), 0);
+    case 'input':
+      return r.input_tokens || 0;
+    case 'cache_read':
+      return r.cache_read_tokens || 0;
+    case 'output':
+      return r.output_tokens || 0;
+    case 'steps':
+      return r.steps || 0;
+    default:
+      return r.active_usd || 0;
+  }
 }
 
 function renderBreakdown() {
   const d = state.dashboard;
   if (!d) return;
-  const rows = d[state.activeBreakdown] || [];
+  const rawRows = d[state.activeBreakdown] || [];
+  const visibleSeries = TOKEN_SERIES.filter((s) => !state.hiddenTokenSeries.has(s.key));
+  const seriesToUse = visibleSeries.length > 0 ? visibleSeries : TOKEN_SERIES;
+  const rows = [...rawRows].sort((a, b) => {
+    const vb = breakdownMetricScore(b, state.breakdownMetric, seriesToUse);
+    const va = breakdownMetricScore(a, state.breakdownMetric, seriesToUse);
+    if (vb !== va) return vb - va;
+    if ((b.total_tokens || 0) !== (a.total_tokens || 0)) return (b.total_tokens || 0) - (a.total_tokens || 0);
+    return String(a.key).localeCompare(String(b.key));
+  });
+
+  const legendEl = $('breakdown-legend');
+  if (state.breakdownMetric === 'tokens') {
+    legendEl.classList.remove('hidden');
+    renderLegend(legendEl, TOKEN_SERIES, {
+      hiddenKeys: state.hiddenTokenSeries,
+      onToggle: toggleTokenSeries,
+    });
+  } else {
+    legendEl.classList.add('hidden');
+  }
+
+  const selectedKey = state.activeBreakdown === 'by_model'
+    ? state.selectedModel
+    : state.activeBreakdown === 'by_harness'
+      ? $('filter-harness').value
+      : state.activeBreakdown === 'by_host'
+        ? $('filter-host').value
+        : state.activeBreakdown === 'by_project'
+          ? $('filter-project').value
+          : '';
+
+  const onBreakdownSelect = (r) => {
+    if (!r || !r.key || r.key === '(none)') return;
+    if (state.activeBreakdown === 'by_model') {
+      state.selectedModel = state.selectedModel === r.key ? '' : r.key;
+      syncModelChip();
+      void loadDashboard();
+    } else if (state.activeBreakdown === 'by_harness') {
+      const sel = $('filter-harness');
+      sel.value = sel.value === r.key ? '' : r.key;
+      void loadDashboard();
+    } else if (state.activeBreakdown === 'by_host') {
+      const sel = $('filter-host');
+      sel.value = sel.value === r.key ? '' : r.key;
+      void loadDashboard();
+    } else if (state.activeBreakdown === 'by_project') {
+      const sel = $('filter-project');
+      sel.value = sel.value === r.key ? '' : r.key;
+      void loadDashboard();
+    }
+  };
+
   $('breakdown-summary').textContent = `${rows.length} group(s)`;
-  renderHorizontalBreakdown($('breakdown-chart'), rows);
+  renderHorizontalBreakdown($('breakdown-chart'), rows, {
+    metric: state.breakdownMetric,
+    hiddenSeries: state.hiddenTokenSeries,
+    selectedKey,
+    onSelect: onBreakdownSelect,
+  });
 
   const tbody = $('breakdown-tbody');
   clearEl(tbody);
@@ -380,6 +686,14 @@ function renderBreakdown() {
     if (state.activeBreakdown === 'by_model' && !r.priced) {
       nameCell.appendChild(document.createTextNode(' '));
       nameCell.appendChild(el('span', { class: 'badge badge-amber', text: 'unpriced' }));
+    } else if (state.activeBreakdown === 'by_harness' && (d.subscriptions?.length || 0) > 0) {
+      nameCell.appendChild(document.createTextNode(' '));
+      nameCell.appendChild(
+        el('span', {
+          class: `badge ${r.covered ? 'badge-green' : 'badge-blue'}`,
+          text: r.covered ? 'subscribed' : 'consumption',
+        })
+      );
     }
     tbody.appendChild(
       el('tr', {}, [
@@ -408,6 +722,32 @@ function renderBreakdown() {
 $('cycle-prev').addEventListener('click', () => { state.cycleOffset -= 1; void loadDashboard(); });
 $('cycle-next').addEventListener('click', () => { state.cycleOffset += 1; void loadDashboard(); });
 $('refresh-btn').addEventListener('click', () => void loadDashboard());
+$('active-model-chip').addEventListener('click', () => {
+  state.selectedModel = '';
+  syncModelChip();
+  void loadDashboard();
+});
+document.querySelectorAll('[data-token-mode]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    state.tokenChartMode = btn.dataset.tokenMode;
+    document.querySelectorAll('[data-token-mode]').forEach((b) => b.classList.toggle('active', b === btn));
+    renderTokenCharts();
+  });
+});
+document.querySelectorAll('[data-share-by]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    state.tokenShareBy = btn.dataset.shareBy;
+    document.querySelectorAll('[data-share-by]').forEach((b) => b.classList.toggle('active', b === btn));
+    renderTokenCharts();
+  });
+});
+document.querySelectorAll('[data-breakdown-metric]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    state.breakdownMetric = btn.dataset.breakdownMetric;
+    document.querySelectorAll('[data-breakdown-metric]').forEach((b) => b.classList.toggle('active', b === btn));
+    renderBreakdown();
+  });
+});
 $('export-csv-btn').addEventListener('click', () => {
   const params = buildQueryParams();
   params.set('format', 'csv');
@@ -531,6 +871,7 @@ function renderRates() {
 $('rates-profile-filter').addEventListener('change', renderRates);
 $('rates-search').addEventListener('input', renderRates);
 $('add-profile-btn').addEventListener('click', () => openProfileModal({}));
+$('sync-catalog-btn').addEventListener('click', () => void openCatalogSyncModal($('rates-profile-filter').value || ''));
 $('add-rate-btn').addEventListener('click', () => openRateModal({ profile_id: $('rates-profile-filter').value || state.profiles[0]?.id || '' }));
 $('export-pricing-btn').addEventListener('click', () => { window.location.href = '/api/pricing/export'; });
 $('import-pricing-input').addEventListener('change', async (e) => {
@@ -679,6 +1020,175 @@ function openRateModal(existing = {}) {
   openModal(existing.id ? 'Edit Model Rate' : 'Add Model Rate', form);
 }
 
+async function openCatalogSyncModal(defaultProfileId = '') {
+  try {
+    const [srcResp, profResp] = await Promise.all([
+      api('/api/pricing/catalog/sources'),
+      state.profiles.length ? Promise.resolve({ profiles: state.profiles }) : api('/api/pricing/profiles'),
+    ]);
+    const sources = srcResp.sources || [];
+    const profiles = profResp.profiles || [];
+    state.profiles = profiles;
+
+    const sourceCheckboxes = [];
+    const sourceGrid = el('div', { class: 'checkbox-grid' });
+    for (const s of sources) {
+      const cb = el('input', { type: 'checkbox', value: s.id });
+      cb.checked = Boolean(s.default_selected);
+      sourceCheckboxes.push(cb);
+      sourceGrid.appendChild(
+        el('label', { class: 'source-option' }, [
+          cb,
+          el('div', {}, [
+            el('div', { class: 'fw-600', text: s.name }),
+            el('div', { class: 'muted small', text: s.description }),
+          ]),
+        ])
+      );
+    }
+
+    const profSel = el('select', {}, [el('option', { value: 'all', text: 'All profiles (USD & scaled Credits)' })]);
+    for (const p of profiles) {
+      profSel.appendChild(el('option', { value: p.id, text: p.name }));
+    }
+    if (defaultProfileId) {
+      profSel.value = defaultProfileId;
+    } else {
+      const directProf = profiles.find((p) => p.kind === 'direct_api');
+      profSel.value = directProf ? directProf.id : 'all';
+    }
+
+    const scopeSel = el('select', {}, [
+      el('option', { value: 'used', text: 'Observed models only (keeps table focused)' }),
+      el('option', { value: 'major', text: 'Major providers (OpenAI, Anthropic, Google, Antigravity)' }),
+      el('option', { value: 'all', text: 'All catalog models (up to 2,000 rules)' }),
+    ]);
+    const modeSel = el('select', {}, [
+      el('option', { value: 'add_missing', text: 'Add unpriced models only (keep manual rates)' }),
+      el('option', { value: 'update_changed', text: 'Add missing & update changed rates (effective today)' }),
+    ]);
+
+    const statusHost = el('div', { class: 'stack' });
+    const previewBtn = el('button', { type: 'button', class: 'btn btn-secondary', text: 'Preview Sync' });
+    const applyBtn = el('button', { type: 'button', class: 'btn btn-primary', text: 'Apply Sync' });
+
+    const buildPayload = (dryRun) => ({
+      sources: sourceCheckboxes.filter((c) => c.checked).map((c) => c.value),
+      profile_id: profSel.value,
+      scope: scopeSel.value,
+      mode: modeSel.value,
+      dry_run: dryRun,
+    });
+
+    const renderSyncPreview = (res) => {
+      clearEl(statusHost);
+      const summary = el('div', { class: 'row gap-sm' }, [
+        el('span', { class: 'badge badge-green', text: `${res.added} to add` }),
+        el('span', { class: 'badge badge-blue', text: `${res.updated} to update` }),
+        el('span', { class: 'badge badge-amber', text: `${res.unchanged} unchanged` }),
+        el('span', { class: 'muted small', text: `(${res.fetched_entries} entries fetched)` }),
+      ]);
+      statusHost.appendChild(summary);
+
+      if (res.source_errors?.length) {
+        statusHost.appendChild(el('div', { class: 'alert alert-warning', text: `Some sources failed: ${res.source_errors.join('; ')}` }));
+      }
+      if (res.unmatched_models?.length) {
+        statusHost.appendChild(
+          el('div', { class: 'muted small', text: `Unmatched observed models (${res.unmatched_models.length}): ${res.unmatched_models.join(', ')}` })
+        );
+      }
+
+      if (res.items?.length) {
+        const tbody = el('tbody');
+        for (const it of res.items.slice(0, 150)) {
+          tbody.appendChild(
+            el('tr', {}, [
+              el('td', {}, [el('span', { class: `badge ${it.action === 'update' ? 'badge-blue' : 'badge-green'}`, text: it.action })]),
+              el('td', { class: 'small', text: it.profile_name }),
+              el('td', { class: 'mono small', text: it.model_pattern }),
+              el('td', { class: 'mono small', text: it.effective_from }),
+              el('td', { class: 'num small', text: `${it.input_rate} / ${it.cache_read_rate} / ${it.output_rate}` }),
+              el('td', { class: 'muted small', text: it.source }),
+            ])
+          );
+        }
+        statusHost.appendChild(
+          el('div', { class: 'sync-preview-wrap' }, [
+            el('table', { class: 'data-table' }, [
+              el('thead', {}, [
+                el('tr', {}, [
+                  el('th', { text: 'Action' }),
+                  el('th', { text: 'Profile' }),
+                  el('th', { text: 'Model' }),
+                  el('th', { text: 'Effective' }),
+                  el('th', { class: 'num', text: 'In / Cache / Out' }),
+                  el('th', { text: 'Source' }),
+                ]),
+              ]),
+              tbody,
+            ]),
+          ])
+        );
+      } else {
+        statusHost.appendChild(el('div', { class: 'muted small', text: 'All selected models are already covered by matching rate cards.' }));
+      }
+    };
+
+    const runSync = async (dryRun) => {
+      const payload = buildPayload(dryRun);
+      if (payload.sources.length === 0) {
+        toast('Select at least one catalog source', 'err');
+        return;
+      }
+      previewBtn.disabled = true;
+      applyBtn.disabled = true;
+      try {
+        const res = await api('/api/pricing/catalog/sync', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        if (dryRun) {
+          renderSyncPreview(res);
+        } else {
+          closeModal();
+          toast(`Catalog synced: ${res.added} added, ${res.updated} updated`);
+          if (state.activeTab === 'pricing') await loadPricing();
+          await loadDashboard();
+        }
+      } catch (err) {
+        toast(`Catalog sync failed: ${err.message}`, 'err');
+      } finally {
+        previewBtn.disabled = false;
+        applyBtn.disabled = false;
+      }
+    };
+
+    previewBtn.addEventListener('click', () => void runSync(true));
+    applyBtn.addEventListener('click', () => void runSync(false));
+
+    const content = el('div', { class: 'stack' }, [
+      el('div', { class: 'muted small', text: 'Fetch rates from public catalogs. Existing manual entries stay protected unless Update Changed is chosen (which adds a new effective date for today).' }),
+      sourceGrid,
+      el('div', { class: 'field-grid' }, [
+        el('label', { class: 'field' }, [el('span', { text: 'Target Profile' }), profSel]),
+        el('label', { class: 'field' }, [el('span', { text: 'Model Scope' }), scopeSel]),
+        el('label', { class: 'field' }, [el('span', { text: 'Merge Mode' }), modeSel]),
+      ]),
+      statusHost,
+      el('div', { class: 'modal-footer' }, [
+        el('button', { type: 'button', class: 'btn btn-ghost', text: 'Cancel', onclick: closeModal }),
+        previewBtn,
+        applyBtn,
+      ]),
+    ]);
+
+    openModal('Sync Public Pricing Catalogs', content, true);
+  } catch (err) {
+    toast(`Failed to load catalog sources: ${err.message}`, 'err');
+  }
+}
+
 // --- Subscriptions Tab ---
 async function loadSubscriptions() {
   try {
@@ -731,7 +1241,7 @@ $('add-sub-btn').addEventListener('click', () => openSubModal({}));
 function openSubModal(existing = {}) {
   const today = new Date().toISOString().slice(0, 10);
   const nameIn = el('input', { value: existing.name || '', placeholder: 'e.g. Google AI Ultra', required: true });
-  const harnessIn = el('input', { value: existing.harness || '', placeholder: 'blank = all, or agy-cli' });
+  const harnessIn = el('input', { value: existing.harness || '', placeholder: 'blank = all, or agy / codex-cli' });
   const costIn = el('input', { type: 'number', step: '0.01', min: '0', value: existing.monthly_cost_usd ?? 20, required: true });
   const dayIn = el('input', { type: 'number', min: '1', max: '28', value: existing.billing_cycle_day ?? 1, required: true });
   const startIn = el('input', { type: 'date', value: existing.started_at || today, required: true });
@@ -767,7 +1277,7 @@ function openSubModal(existing = {}) {
   }, [
     el('div', { class: 'field-grid' }, [
       el('label', { class: 'field' }, [el('span', { text: 'Subscription Name' }), nameIn]),
-      el('label', { class: 'field' }, [el('span', { text: 'Harness (optional)' }), harnessIn]),
+      el('label', { class: 'field' }, [el('span', { text: 'Harness Scope (blank = all, or agy / agy-cli / codex-cli)' }), harnessIn]),
       el('label', { class: 'field' }, [el('span', { text: 'Monthly Cost (USD)' }), costIn]),
       el('label', { class: 'field' }, [el('span', { text: 'Billing Cycle Day (1–28)' }), dayIn]),
       el('label', { class: 'field' }, [el('span', { text: 'Start Date' }), startIn]),
@@ -852,7 +1362,7 @@ async function loadTokens() {
 
 $('add-token-btn').addEventListener('click', () => {
   const nameIn = el('input', { placeholder: 'e.g. nixos-workstation-agy', required: true });
-  const harnessIn = el('input', { value: 'agy-cli', placeholder: 'blank = any harness' });
+  const harnessIn = el('input', { value: '', placeholder: 'blank = any, or agy / agy-cli / codex-cli' });
   const hostIn = el('input', { placeholder: 'optional host note' });
 
   const form = el('form', {
@@ -869,7 +1379,7 @@ $('add-token-btn').addEventListener('click', () => {
           }),
         });
         await loadTokens();
-        showNewTokenSecret(res.token.name, res.secret);
+        showNewTokenSecret(res.token.name, res.secret, res.token.harness);
       } catch (err) {
         toast(err.message, 'err');
       }
@@ -889,9 +1399,16 @@ $('add-token-btn').addEventListener('click', () => {
   openModal('Mint Write-Only Collector Token', form);
 });
 
-function showNewTokenSecret(name, secret) {
+function showNewTokenSecret(name, secret, harness) {
   const baseUrl = window.location.origin;
-  const cmd = `token-ledger-collector init --url ${baseUrl} --api-key ${secret}\ntoken-ledger-collector test\ntoken-ledger-collector backfill`;
+  const insecureFlag = window.location.protocol === 'http:' ? ' --allow-insecure-http' : '';
+  const cleanHarness = (harness || '').trim();
+  const harnessFlag = cleanHarness ? ` --harness ${cleanHarness}` : '';
+  const cmd = [
+    `token-ledger-collector init --url ${baseUrl} --api-key ${secret}${harnessFlag}${insecureFlag}`,
+    'token-ledger-collector test',
+    `token-ledger-collector backfill${harnessFlag}`,
+  ].join('\n');
   const box = el('div', { class: 'stack' }, [
     el('div', { class: 'alert alert-warning', text: `Copy this secret for "${name}" now — it will never be displayed again.` }),
     el('div', { class: 'code-box', text: secret }),
@@ -904,6 +1421,14 @@ function showNewTokenSecret(name, secret) {
         onclick: async () => {
           await navigator.clipboard.writeText(secret);
           toast('Token copied to clipboard');
+        },
+      }),
+      el('button', {
+        class: 'btn btn-secondary',
+        text: 'Copy Setup',
+        onclick: async () => {
+          await navigator.clipboard.writeText(cmd);
+          toast('Setup commands copied to clipboard');
         },
       }),
       el('button', { class: 'btn btn-primary', text: 'Done', onclick: closeModal }),

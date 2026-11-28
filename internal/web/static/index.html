@@ -111,6 +111,7 @@
           </div>
 
           <div class="toolbar-group toolbar-actions">
+            <button id="active-model-chip" class="filter-chip hidden" type="button" title="Clear model filter"></button>
             <button id="refresh-btn" class="btn btn-secondary btn-sm">Refresh</button>
             <button id="export-csv-btn" class="btn btn-ghost btn-sm">Export CSV</button>
             <button id="export-json-btn" class="btn btn-ghost btn-sm">Export JSON</button>
@@ -161,9 +162,43 @@
           <div class="card chart-card">
             <div class="card-header">
               <h2>Token Volume Over Time</h2>
-              <div class="legend" id="token-chart-legend"></div>
+              <div class="chart-header-controls">
+                <div class="pill-group" role="group" aria-label="Token chart view">
+                  <button type="button" class="pill-btn active" data-token-mode="bars">Bars</button>
+                  <button type="button" class="pill-btn" data-token-mode="lines">Lines</button>
+                  <button type="button" class="pill-btn" data-token-mode="cache_rate">Cache %</button>
+                </div>
+                <div class="legend" id="token-chart-legend"></div>
+              </div>
             </div>
             <div id="token-chart" class="chart-host"></div>
+          </div>
+        </div>
+
+        <!-- TOKEN COMPOSITION & SHARE CHARTS -->
+        <div class="charts-grid">
+          <div class="card chart-card">
+            <div class="card-header">
+              <h2>Token Composition</h2>
+              <span class="muted small" id="token-composition-meta"></span>
+            </div>
+            <div class="donut-layout">
+              <div id="token-composition-chart" class="donut-host"></div>
+              <div id="token-composition-legend" class="donut-legend"></div>
+            </div>
+          </div>
+          <div class="card chart-card">
+            <div class="card-header">
+              <h2>Token Share</h2>
+              <div class="pill-group" role="group" aria-label="Token share dimension">
+                <button type="button" class="pill-btn active" data-share-by="by_model">By Model</button>
+                <button type="button" class="pill-btn" data-share-by="by_harness">By Harness</button>
+              </div>
+            </div>
+            <div class="donut-layout">
+              <div id="token-share-chart" class="donut-host"></div>
+              <div id="token-share-legend" class="donut-legend"></div>
+            </div>
           </div>
         </div>
 
@@ -176,8 +211,19 @@
               <button class="sub-tab" data-breakdown="by_host">By Host</button>
               <button class="sub-tab" data-breakdown="by_project">By Project</button>
             </div>
-            <span class="muted small" id="breakdown-summary"></span>
+            <div class="chart-header-controls">
+              <div class="pill-group" role="group" aria-label="Breakdown chart metric">
+                <button type="button" class="pill-btn active" data-breakdown-metric="usd">Value ($)</button>
+                <button type="button" class="pill-btn" data-breakdown-metric="tokens">Tokens</button>
+                <button type="button" class="pill-btn" data-breakdown-metric="input">Input</button>
+                <button type="button" class="pill-btn" data-breakdown-metric="cache_read">Cache Read</button>
+                <button type="button" class="pill-btn" data-breakdown-metric="output">Output</button>
+                <button type="button" class="pill-btn" data-breakdown-metric="steps">Steps</button>
+              </div>
+              <span class="muted small" id="breakdown-summary"></span>
+            </div>
           </div>
+          <div class="legend breakdown-legend hidden" id="breakdown-legend"></div>
           <div id="breakdown-chart" class="chart-host compact"></div>
           <div class="table-wrap">
             <table class="data-table">
@@ -209,12 +255,13 @@
             <p class="muted">Compare Direct API rates against Credit Consumption rates ($/credit or markup %). Updating rates retroactively recalculates all historical data.</p>
           </div>
           <div class="row gap-sm">
+            <button id="sync-catalog-btn" class="btn btn-primary btn-sm">Sync Public Catalog</button>
             <button id="export-pricing-btn" class="btn btn-secondary btn-sm">Export JSON</button>
             <label class="btn btn-secondary btn-sm file-btn">
               Import JSON
               <input id="import-pricing-input" type="file" accept="application/json" hidden>
             </label>
-            <button id="add-profile-btn" class="btn btn-primary btn-sm">+ New Profile</button>
+            <button id="add-profile-btn" class="btn btn-secondary btn-sm">+ New Profile</button>
           </div>
         </div>
 

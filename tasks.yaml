@@ -19,6 +19,10 @@ variables:
     default: "dev-admin-password"
   - name: DEV_DISABLE_UI_AUTH
     default: "false"
+  - name: DEV_HOT_RELOAD
+    default: "true"
+  - name: DEV_STATIC_DIR
+    default: "./internal/web/static"
 
 tasks:
   - name: vet
@@ -191,7 +195,7 @@ tasks:
           fi
 
   - name: dev
-    description: Run token-ledger-server locally in development mode with SQLite
+    description: Run token-ledger-server locally with hot reload (Go + static web assets)
     actions:
       - cmd: |
           mkdir -p "$(dirname "${DEV_DB_PATH}")"
@@ -200,14 +204,27 @@ tasks:
           echo "  Database:     ${DEV_DB_PATH}"
           echo "  Username:     ${DEV_ADMIN_USERNAME}"
           echo "  Disable auth: ${DEV_DISABLE_UI_AUTH}"
-          exec env CGO_ENABLED=0 \
-            LISTEN_ADDR="${DEV_LISTEN_ADDR}" \
-            DATABASE_URL="${DEV_DB_PATH}" \
-            ADMIN_USERNAME="${DEV_ADMIN_USERNAME}" \
-            ADMIN_PASSWORD="${DEV_ADMIN_PASSWORD}" \
-            DISABLE_UI_AUTH="${DEV_DISABLE_UI_AUTH}" \
-            COOKIE_SECURE="false" \
-            go run ./cmd/token-ledger-server
+          echo "  Hot reload:   ${DEV_HOT_RELOAD} (static=${DEV_STATIC_DIR})"
+          if [ "${DEV_HOT_RELOAD}" = "true" ]; then
+            exec env CGO_ENABLED=0 \
+              LISTEN_ADDR="${DEV_LISTEN_ADDR}" \
+              DATABASE_URL="${DEV_DB_PATH}" \
+              ADMIN_USERNAME="${DEV_ADMIN_USERNAME}" \
+              ADMIN_PASSWORD="${DEV_ADMIN_PASSWORD}" \
+              DISABLE_UI_AUTH="${DEV_DISABLE_UI_AUTH}" \
+              COOKIE_SECURE="false" \
+              DEV_STATIC_DIR="${DEV_STATIC_DIR}" \
+              go run ./scripts/devwatch
+          else
+            exec env CGO_ENABLED=0 \
+              LISTEN_ADDR="${DEV_LISTEN_ADDR}" \
+              DATABASE_URL="${DEV_DB_PATH}" \
+              ADMIN_USERNAME="${DEV_ADMIN_USERNAME}" \
+              ADMIN_PASSWORD="${DEV_ADMIN_PASSWORD}" \
+              DISABLE_UI_AUTH="${DEV_DISABLE_UI_AUTH}" \
+              COOKIE_SECURE="false" \
+              go run ./cmd/token-ledger-server
+          fi
 
   - name: dev-collector-status
     description: Print collector config paths and local sync watermarks
