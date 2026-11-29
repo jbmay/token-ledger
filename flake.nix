@@ -13,7 +13,7 @@
     {
       packages = forAllSystems (pkgs:
         let
-          baseVersion = "0.1.0"; # x-release-please-version
+          baseVersion = "0.1.1"; # x-release-please-version
           version = self.shortRev or "${baseVersion}-dirty";
           common = {
             inherit version;
