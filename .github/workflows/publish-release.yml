@@ -57,6 +57,8 @@ jobs:
               -trimpath -ldflags="-s -w -X main.version=${VERSION}" \
               -o "dist/token-ledger-collector-${os}-${arch}${ext}" ./cmd/token-ledger-collector
           done
+          cp "dist/token-ledger-collector-windows-amd64.exe" "dist/token-ledger-setup-windows-amd64.exe"
+          cp "dist/token-ledger-collector-windows-arm64.exe" "dist/token-ledger-setup-windows-arm64.exe"
           for target in "linux amd64" "linux arm64" "darwin amd64" "darwin arm64"; do
             set -- $target
             os="$1"

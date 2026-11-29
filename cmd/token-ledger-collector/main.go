@@ -1,21 +1,41 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"flag"
 	"fmt"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/jbmay/token-ledger/internal/collector"
+	"github.com/jbmay/token-ledger/internal/installer"
+	"github.com/jbmay/token-ledger/plugins"
 )
 
 var version = "dev"
 
+func shouldAutoLaunchSetup() bool {
+	if installer.IsDoubleClickLaunch() {
+		return true
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return false
+	}
+	base := strings.ToLower(filepath.Base(exe))
+	return strings.Contains(base, "setup") || strings.Contains(base, "installer")
+}
+
 func main() {
 	if len(os.Args) < 2 {
+		if shouldAutoLaunchSetup() {
+			runSetup(nil)
+			return
+		}
 		usage()
 		os.Exit(2)
 	}
@@ -35,6 +55,12 @@ func main() {
 		runInit(args)
 	case "status":
 		runStatus(args)
+	case "setup":
+		runSetup(args)
+	case "install-plugin":
+		runInstallPlugin(args)
+	case "uninstall":
+		runUninstall(args)
 	case "version", "--version", "-v":
 		fmt.Println(version)
 	case "help", "--help", "-h":
@@ -50,13 +76,16 @@ func usage() {
 	fmt.Print(`token-ledger-collector — outbound-only usage collector for agy & Codex CLI
 
 Usage:
-  token-ledger-collector init      Configure server URL, API token (or api_key_file), and options
-  token-ledger-collector test      Verify HTTPS connectivity and API token with the server
-  token-ledger-collector backfill  Upload all historical transcripts/rollouts (idempotent)
-  token-ledger-collector sync      Incrementally upload newly modified transcripts/rollouts
-  token-ledger-collector hook      Synchronous Stop hook entrypoint (returns {} and syncs in background)
-  token-ledger-collector status    Show local config paths and sync watermark summary
-  token-ledger-collector version   Print binary version
+  token-ledger-collector setup           Launch interactive browser setup / uninstall wizard
+  token-ledger-collector install-plugin  Stage the bundled agy-usage-tracker plugin into ~/.gemini/config/plugins
+  token-ledger-collector uninstall       Remove installed plugin, binary, and PATH registration
+  token-ledger-collector init            Configure server URL, API token (or api_key_file), and options
+  token-ledger-collector test            Verify HTTPS connectivity and API token with the server
+  token-ledger-collector backfill        Upload all historical transcripts/rollouts (idempotent)
+  token-ledger-collector sync            Incrementally upload newly modified transcripts/rollouts
+  token-ledger-collector hook            Synchronous Stop hook entrypoint (returns {} and syncs in background)
+  token-ledger-collector status          Show local config paths and sync watermark summary
+  token-ledger-collector version         Print binary version
 
 Common flags:
   --harness all|agy|agy-cli|agy-desktop|agy-ide|codex-cli  Limit sync/backfill/hook to a specific harness or family
@@ -268,4 +297,90 @@ func runStatus(args []string) {
 		fmt.Printf("  - %-14s UTC:   %s\n", h, fmtTime(st.AgyProductLastSync[h]))
 	}
 	fmt.Printf("Codex last sync (UTC):    %s (%d rollouts)\n", fmtTime(st.CodexLastSyncUnix), len(st.CodexFiles))
+}
+
+func runSetup(args []string) {
+	fs := flag.NewFlagSet("setup", flag.ExitOnError)
+	uninst := fs.Bool("uninstall", false, "open wizard on the Uninstall tab")
+	noBrowser := fs.Bool("no-browser", false, "do not automatically open the setup URL in a browser")
+	addr := fs.String("addr", "127.0.0.1:0", "localhost bind address for the setup wizard")
+	_ = fs.Parse(args)
+
+	mode := "install"
+	if *uninst {
+		mode = "uninstall"
+	}
+	err := installer.RunWizard(context.Background(), installer.WizardOptions{
+		InstallerOptions: installer.Options{
+			Version:  version,
+			PluginFS: plugins.AgyUsageTrackerFS(),
+		},
+		InitialMode: mode,
+		ListenAddr:  *addr,
+		OpenBrowser: !*noBrowser,
+	})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "setup failed: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func runInstallPlugin(args []string) {
+	fs := flag.NewFlagSet("install-plugin", flag.ExitOnError)
+	dest := fs.String("dest", "", "destination plugin directory (defaults to ~/.gemini/config/plugins/agy-usage-tracker)")
+	_ = fs.Parse(args)
+
+	target := strings.TrimSpace(*dest)
+	if target == "" {
+		paths, err := installer.DefaultPaths()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error resolving default plugin path: %v\n", err)
+			os.Exit(1)
+		}
+		target = paths.PluginDir
+	}
+
+	written, err := installer.InstallPluginFiles(plugins.AgyUsageTrackerFS(), target)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "install-plugin failed: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Printf("Installed %d agy-usage-tracker file(s) to %s:\n", len(written), target)
+	for _, f := range written {
+		fmt.Printf("  - %s\n", f)
+	}
+	fmt.Println("Restart Antigravity (or run `agy plugin list`) to verify the plugin is active.")
+}
+
+func runUninstall(args []string) {
+	fs := flag.NewFlagSet("uninstall", flag.ExitOnError)
+	yes := fs.Bool("yes", false, "skip confirmation prompt")
+	purge := fs.Bool("purge", false, "also delete config.json and sync state")
+	_ = fs.Parse(args)
+
+	if !*yes {
+		fmt.Print("Remove agy-usage-tracker plugin, collector binary, and PATH registration? [y/N]: ")
+		reader := bufio.NewReader(os.Stdin)
+		line, _ := reader.ReadString('\n')
+		ans := strings.ToLower(strings.TrimSpace(line))
+		if ans != "y" && ans != "yes" {
+			fmt.Println("Uninstall canceled.")
+			return
+		}
+	}
+
+	opts := installer.Options{Version: version}
+	res, err := installer.RunUninstall(opts, installer.UninstallRequest{PurgeConfig: *purge})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "uninstall failed: %v\n", err)
+		os.Exit(1)
+	}
+	for _, s := range res.Steps {
+		fmt.Printf("[%s] %s: %s\n", strings.ToUpper(s.Status), s.Name, s.Detail)
+	}
+	if res.PendingSelfDelete {
+		if err := installer.ScheduleSelfDeleteForOptions(opts); err != nil {
+			fmt.Fprintf(os.Stderr, "warning: could not schedule binary removal: %v\n", err)
+		}
+	}
 }

@@ -47,34 +47,45 @@ go build -o ./bin/token-ledger-collector ./cmd/token-ledger-collector
 
 ### Linux & macOS (`agy-cli`, `agy-desktop`, `agy-ide`)
 
-1. Put `token-ledger-collector` on your `PATH` (e.g. `~/.local/bin`, Nix / Home Manager `nix profile install .#token-ledger-collector`, or `go install ./cmd/token-ledger-collector`).
-2. Configure your host (`~/.config/token-ledger/config.json`, `0600` perms, or via `api_key_file` for `sops-nix`/`agenix` and optional `ca_cert_file` for internal Kubernetes PKI). In the Web UI, an API token with harness blank (`any`) or `agy` permits events from `agy-cli`, `agy-desktop`, and `agy-ide`:
+1. Install `token-ledger-collector` onto your `PATH` (from [GitHub Releases](https://github.com/jbmay/token-ledger/releases), `~/.local/bin`, Nix / Home Manager `nix profile install .#token-ledger-collector`, or `go install ./cmd/token-ledger-collector`).
+2. Either run the interactive setup wizard (`token-ledger-collector setup`) **or** configure manually (`~/.config/token-ledger/config.json`, `0600` perms, supporting `api_key_file` for `sops-nix`/`agenix` and optional `ca_cert_file` for internal Kubernetes PKI). In the Web UI, an API token with harness blank (`any`) or `agy` permits events from `agy-cli`, `agy-desktop`, and `agy-ide`:
    ```bash
    token-ledger-collector init \
      --url https://usage.example.com \
      --api-key-file /run/secrets/token-ledger-key \
      --ca-cert /etc/ssl/certs/internal-ca.pem
    ```
-3. Validate and install the native Antigravity plugin:
+3. Install the embedded Antigravity plugin (no `git clone` needed, or use `agy plugin install ./plugins/agy-usage-tracker` from a clone):
    ```bash
-   agy plugin validate --strict ./plugins/agy-usage-tracker
-   agy plugin install ./plugins/agy-usage-tracker
+   token-ledger-collector install-plugin
    ```
 
 ### Windows (Antigravity Desktop)
 
-1. Cross-compile the Windows collector binary into `./dist/` (or build via Nix with `nix build .#token-ledger-collector-windows`):
+1. Download **`token-ledger-setup-windows-amd64.exe`** (or `token-ledger-setup-windows-arm64.exe` on Windows on ARM) from the latest [GitHub Release](https://github.com/jbmay/token-ledger/releases).
+2. Double-click the downloaded `.exe` (if Windows Defender SmartScreen prompts because the binary is unsigned, click **More info** -> **Run anyway**). Your browser will open the local **Token Ledger Setup** wizard (`127.0.0.1`), which:
+   - Installs `token-ledger-collector.exe` to `%LOCALAPPDATA%\Programs\token-ledger` and adds it to your User `PATH`.
+   - Stages the bundled `agy-usage-tracker` plugin into `%USERPROFILE%\.gemini\config\plugins\agy-usage-tracker` (native desktop discovery path).
+   - Registers **Token Ledger Collector** under Windows **Apps & Features / Installed Apps** so it can be cleanly modified or uninstalled later.
+   - Tests connectivity with your Server URL + write-only API key, saves `%APPDATA%\token-ledger\config.json`, and imports historical sessions.
+3. Restart **Antigravity Desktop** — `agy-usage-tracker` will appear under **Customizations -> Installed**.
+
+<details>
+<summary>Alternative: PowerShell script or build from source</summary>
+
+1. Cross-compile the Windows collector binary into `./dist/` (or build via Nix with `nix build .#token-ledger-setup-windows`):
    ```bash
-   CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o ./dist/token-ledger-collector-windows-amd64.exe ./cmd/token-ledger-collector
+   CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o ./dist/token-ledger-setup-windows-amd64.exe ./cmd/token-ledger-collector
    ```
-2. Run the PowerShell installer on the Windows machine (installs `token-ledger-collector.exe` to `%LOCALAPPDATA%\Programs\token-ledger`, updates User `PATH`, copies the plugin to `%USERPROFILE%\.gemini\config\plugins\agy-usage-tracker`, and optionally configures `%APPDATA%\token-ledger\config.json` + runs historical backfill):
+2. Run the PowerShell installer on the Windows machine:
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\plugins\agy-usage-tracker\scripts\install-windows.ps1 `
      -BinaryPath .\dist\token-ledger-collector-windows-amd64.exe `
      -ServerUrl https://usage.example.com `
      -ApiKey tl_live_...
    ```
-3. Restart Antigravity Desktop so the new User `PATH` entry and plugin hooks are loaded.
+
+</details>
 
 The `Stop` hook immediately returns `{}` to Antigravity, inspects `transcriptPath` to detect whether the session belongs to `agy-desktop` (`.gemini/antigravity`), `agy-cli` (`.gemini/antigravity-cli`), or `agy-ide` (`.gemini/antigravity-ide`), and spawns a detached background `sync` process that sweeps `transcript.jsonl` (and `transcript_full.jsonl` fallback), including root sessions, subagents, and `CHECKPOINT` compaction steps.
 
@@ -201,7 +212,7 @@ Additional helper tasks include `maru run build-release-binaries`, `maru run bui
 - **Release Please ([release-please-config.json](release-please-config.json) & [.release-please-manifest.json](.release-please-manifest.json)):** Uses Conventional Commits on `main` to maintain release PRs, `CHANGELOG.md`, `charts/token-ledger/Chart.yaml`, `flake.nix`, and plugin manifests (`plugins/agy-usage-tracker/plugin.json`, `plugins/codex-usage-tracker/.codex-plugin/plugin.json`).
   - *Repository setting required:* Enable **Settings -> Actions -> General -> Allow GitHub Actions to create and approve pull requests** in GitHub so Release Please can open release PRs.
 - **Automated Release Publishing ([.github/workflows/release-please.yml](.github/workflows/release-please.yml) -> [.github/workflows/publish-release.yml](.github/workflows/publish-release.yml)):** When Release Please creates a release, the chained publish workflow uploads:
-  - Cross-compiled `token-ledger-collector` (`linux/{amd64,arm64}`, `darwin/{amd64,arm64}`, `windows/{amd64,arm64}`) and `token-ledger-server` (`linux/{amd64,arm64}`, `darwin/{amd64,arm64}`) binaries, `agy-usage-tracker` (`.tar.gz`, `.zip`), `codex-usage-tracker` (`.tar.gz`), and `SHA256SUMS.txt` to the GitHub Release;
+  - Cross-compiled `token-ledger-collector` (`linux/{amd64,arm64}`, `darwin/{amd64,arm64}`, `windows/{amd64,arm64}`), single-EXE Windows installers (`token-ledger-setup-windows-{amd64,arm64}.exe`), `token-ledger-server` (`linux/{amd64,arm64}`, `darwin/{amd64,arm64}`) binaries, `agy-usage-tracker` (`.tar.gz`, `.zip`), `codex-usage-tracker` (`.tar.gz`), and `SHA256SUMS.txt` to the GitHub Release;
   - Multi-arch container image (`linux/amd64`, `linux/arm64`) pushed to `ghcr.io/<owner>/token-ledger`;
   - Packaged Helm chart pushed to `oci://ghcr.io/<owner>/charts/token-ledger` and attached as a `.tgz` asset on the GitHub Release.
 

@@ -1426,8 +1426,12 @@ function showNewTokenSecret(name, secret, harness) {
   const box = el('div', { class: 'stack' }, [
     el('div', { class: 'alert alert-warning', text: `Copy this secret for "${name}" now — it will never be displayed again.` }),
     el('div', { class: 'code-box', text: secret }),
-    el('span', { class: 'muted small', text: 'Quick host setup:' }),
+    el('span', { class: 'muted small', text: 'Quick host setup (Linux / macOS / CLI):' }),
     el('div', { class: 'code-box', text: cmd }),
+    el('span', {
+      class: 'muted small',
+      text: `Windows Antigravity Desktop: download token-ledger-setup-windows-amd64.exe from GitHub Releases, double-click it, and paste ${baseUrl} + this token into the setup wizard.`,
+    }),
     el('div', { class: 'modal-footer' }, [
       el('button', {
         class: 'btn btn-secondary',

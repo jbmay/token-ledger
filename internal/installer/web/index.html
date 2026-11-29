@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Token Ledger — Setup Wizard</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <main class="wizard-shell">
+    <section class="wizard-card">
+      <header class="brand-row">
+        <div class="brand-mark">TL</div>
+        <div class="brand-copy">
+          <div class="title-row">
+            <h1>Token Ledger Setup</h1>
+            <span id="meta-pill" class="pill">loading…</span>
+          </div>
+          <p class="muted">Install the outbound-only collector &amp; Antigravity (<span class="mono">agy-usage-tracker</span>) plugin</p>
+        </div>
+      </header>
+
+      <div class="tabs" role="tablist" aria-label="Setup mode">
+        <button id="tab-btn-install" class="tab active" type="button" data-mode="install">Install &amp; Configure</button>
+        <button id="tab-btn-uninstall" class="tab" type="button" data-mode="uninstall">Uninstall</button>
+      </div>
+
+      <div id="status-box" class="status-box stack"></div>
+      <div id="feedback-banner" class="alert hidden" role="status"></div>
+
+      <!-- INSTALL VIEW -->
+      <form id="install-form" class="stack">
+        <label class="check-row">
+          <input id="opt-configure" type="checkbox" checked>
+          <span>Configure server connection now (create config, test connection &amp; backfill logs)</span>
+        </label>
+
+        <div id="config-fields" class="stack">
+          <label class="field">
+            <span>Server URL</span>
+            <input id="in-url" type="url" placeholder="https://usage.example.com" autocomplete="url">
+          </label>
+
+          <label class="field">
+            <span>Write-Only API Key</span>
+            <div class="input-group">
+              <input id="in-key" type="password" placeholder="tl_live_..." autocomplete="off">
+              <button id="toggle-key-btn" class="btn btn-ghost btn-sm" type="button">Show</button>
+            </div>
+            <span id="existing-key-hint" class="muted small hidden">Leave blank to keep the existing saved API key.</span>
+          </label>
+
+          <div class="field-grid">
+            <label class="field">
+              <span>Harness Scope</span>
+              <select id="in-harness">
+                <option value="agy">agy (All Antigravity: Desktop, CLI &amp; IDE)</option>
+                <option value="all">all (Antigravity + Codex CLI)</option>
+                <option value="agy-desktop">agy-desktop (Antigravity Desktop only)</option>
+                <option value="agy-cli">agy-cli (Antigravity CLI only)</option>
+                <option value="agy-ide">agy-ide (Antigravity IDE only)</option>
+                <option value="codex-cli">codex-cli (Codex CLI only)</option>
+              </select>
+            </label>
+
+            <label class="field">
+              <span>Host ID</span>
+              <input id="in-host" type="text" placeholder="workstation">
+            </label>
+          </div>
+
+          <label class="check-row">
+            <input id="opt-backfill" type="checkbox" checked>
+            <span>Import historical Antigravity usage sessions after install</span>
+          </label>
+
+          <details class="advanced-box">
+            <summary>Advanced options</summary>
+            <div class="stack advanced-inner">
+              <label class="check-row">
+                <input id="opt-project-name" type="checkbox" checked>
+                <span>Include repository folder name (never prompts, code, or full paths)</span>
+              </label>
+
+              <label class="field">
+                <span>Custom CA Certificate PEM Path (optional)</span>
+                <input id="in-ca" type="text" placeholder="C:\certs\internal-ca.pem or /etc/ssl/certs/ca.pem">
+              </label>
+
+              <label class="check-row">
+                <input id="opt-http" type="checkbox">
+                <span>Allow plain <span class="mono">http://</span> (local dev only — never use on untrusted networks)</span>
+              </label>
+            </div>
+          </details>
+        </div>
+
+        <div class="actions-row">
+          <button id="test-btn" class="btn btn-secondary" type="button">Test Connection</button>
+          <button id="install-btn" class="btn btn-primary" type="submit">Install &amp; Configure</button>
+        </div>
+      </form>
+
+      <!-- UNINSTALL VIEW -->
+      <form id="uninstall-form" class="stack hidden">
+        <div class="alert alert-warning">
+          This removes the <span class="mono">agy-usage-tracker</span> plugin directory, uninstalls <span class="mono">token-ledger-collector</span> from your program folder and User PATH, and removes the Windows Installed Apps entry.
+        </div>
+
+        <label class="check-row">
+          <input id="opt-purge" type="checkbox">
+          <span>Also delete saved server config (<span class="mono">config.json</span>) and sync watermark history</span>
+        </label>
+
+        <div class="actions-row">
+          <button id="uninstall-btn" class="btn btn-danger" type="submit">Uninstall Token Ledger</button>
+        </div>
+      </form>
+
+      <!-- RESULTS PANEL -->
+      <section id="result-panel" class="stack hidden">
+        <h2>Summary</h2>
+        <ul id="result-steps" class="step-list"></ul>
+        <div id="restart-notice" class="alert alert-info hidden">
+          Restart <strong>Antigravity Desktop</strong> so the updated User PATH and <span class="mono">agy-usage-tracker</span> plugin (under <strong>Customizations &rarr; Installed</strong>) take effect.
+        </div>
+        <div class="actions-row">
+          <button id="close-btn" class="btn btn-primary" type="button">Finish &amp; Close Installer</button>
+        </div>
+      </section>
+    </section>
+  </main>
+  <script src="/app.js"></script>
+</body>
+</html>

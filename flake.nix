@@ -19,7 +19,7 @@
             inherit version;
             src = ./.;
             # Update vendorHash after modifying go.mod / go.sum (run `nix build` once to get the exact SRI hash).
-            vendorHash = "sha256-JDpPfavBlziquaDnIg7euWhhuXoLpniPS/b0NNzQ/fA=";
+            vendorHash = "sha256-KaVD94ODDlg57K972AWn+4iYR3+0H1pZbVOXrDoD0Pc=";
             env.CGO_ENABLED = 0;
             ldflags = [ "-s" "-w" "-X main.version=${version}" ];
           };
@@ -82,6 +82,48 @@
             '';
             meta = with pkgs.lib; {
               description = "Outbound-only agy usage collector binary for Windows (arm64)";
+            };
+          });
+
+          token-ledger-setup-windows = pkgs.buildGoModule (common // {
+            pname = "token-ledger-setup-windows";
+            subPackages = [ "cmd/token-ledger-collector" ];
+            doCheck = false;
+            buildPhase = ''
+              runHook preBuild
+              CGO_ENABLED=0 GOOS=windows GOARCH=amd64 \
+                go build -trimpath -ldflags="-s -w -X main.version=${version}" \
+                -o token-ledger-setup-windows-amd64.exe ./cmd/token-ledger-collector
+              runHook postBuild
+            '';
+            installPhase = ''
+              runHook preInstall
+              install -Dm755 token-ledger-setup-windows-amd64.exe "$out/bin/token-ledger-setup-windows-amd64.exe"
+              runHook postInstall
+            '';
+            meta = with pkgs.lib; {
+              description = "Double-clickable Windows setup installer for Token Ledger collector and agy-usage-tracker plugin (amd64)";
+            };
+          });
+
+          token-ledger-setup-windows-arm64 = pkgs.buildGoModule (common // {
+            pname = "token-ledger-setup-windows-arm64";
+            subPackages = [ "cmd/token-ledger-collector" ];
+            doCheck = false;
+            buildPhase = ''
+              runHook preBuild
+              CGO_ENABLED=0 GOOS=windows GOARCH=arm64 \
+                go build -trimpath -ldflags="-s -w -X main.version=${version}" \
+                -o token-ledger-setup-windows-arm64.exe ./cmd/token-ledger-collector
+              runHook postBuild
+            '';
+            installPhase = ''
+              runHook preInstall
+              install -Dm755 token-ledger-setup-windows-arm64.exe "$out/bin/token-ledger-setup-windows-arm64.exe"
+              runHook postInstall
+            '';
+            meta = with pkgs.lib; {
+              description = "Double-clickable Windows setup installer for Token Ledger collector and agy-usage-tracker plugin (arm64)";
             };
           });
 

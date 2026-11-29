@@ -29,7 +29,8 @@ tasks:
     description: Run go vet for host packages and Windows collector targets
     actions:
       - cmd: CGO_ENABLED=0 go vet ./...
-      - cmd: CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go vet ./internal/collector/... ./cmd/token-ledger-collector/...
+      - cmd: CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go vet ./internal/collector/... ./internal/installer/... ./cmd/token-ledger-collector/...
+      - cmd: CGO_ENABLED=0 GOOS=windows GOARCH=arm64 go vet ./internal/collector/... ./internal/installer/... ./cmd/token-ledger-collector/...
 
   - name: test
     description: Run all Go unit and integration tests
@@ -102,17 +103,19 @@ tasks:
             -o "${BIN_DIR}/token-ledger-collector" ./cmd/token-ledger-collector
 
   - name: build-collector-windows
-    description: Cross-compile Windows amd64 and arm64 collector binaries into DIST_DIR
+    description: Cross-compile Windows amd64 and arm64 collector and single-EXE setup binaries into DIST_DIR
     actions:
       - cmd: |
           mkdir -p "${DIST_DIR}"
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" \
             -o "${DIST_DIR}/token-ledger-collector-windows-amd64.exe" ./cmd/token-ledger-collector
+          cp "${DIST_DIR}/token-ledger-collector-windows-amd64.exe" "${DIST_DIR}/token-ledger-setup-windows-amd64.exe"
           CGO_ENABLED=0 GOOS=windows GOARCH=arm64 go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" \
             -o "${DIST_DIR}/token-ledger-collector-windows-arm64.exe" ./cmd/token-ledger-collector
+          cp "${DIST_DIR}/token-ledger-collector-windows-arm64.exe" "${DIST_DIR}/token-ledger-setup-windows-arm64.exe"
 
   - name: build-release-binaries
-    description: Cross-compile all release binaries, package plugins, and write SHA256SUMS.txt
+    description: Cross-compile all release binaries, Windows setup EXEs, package plugins, and write SHA256SUMS.txt
     actions:
       - cmd: |
           rm -rf "${DIST_DIR}"
@@ -128,6 +131,8 @@ tasks:
             CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" \
               -o "${DIST_DIR}/token-ledger-collector-${os}-${arch}${ext}" ./cmd/token-ledger-collector
           done
+          cp "${DIST_DIR}/token-ledger-collector-windows-amd64.exe" "${DIST_DIR}/token-ledger-setup-windows-amd64.exe"
+          cp "${DIST_DIR}/token-ledger-collector-windows-arm64.exe" "${DIST_DIR}/token-ledger-setup-windows-arm64.exe"
           for target in "linux amd64" "linux arm64" "darwin amd64" "darwin arm64"; do
             set -- $target
             os=$1
@@ -169,7 +174,9 @@ tasks:
             path:.#token-ledger-collector \
             path:.#token-ledger-server \
             path:.#token-ledger-collector-windows \
-            path:.#token-ledger-collector-windows-arm64
+            path:.#token-ledger-collector-windows-arm64 \
+            path:.#token-ledger-setup-windows \
+            path:.#token-ledger-setup-windows-arm64
 
   - name: build
     description: Build local host binaries, Windows collector executables, and Helm chart
