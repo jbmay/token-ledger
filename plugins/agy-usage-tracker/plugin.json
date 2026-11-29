@@ -1,6 +1,6 @@
 {
   "name": "agy-usage-tracker",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Outbound-only token usage collector that pushes numeric per-model token counts to your self-hosted token-ledger server via an agy Stop hook.",
   "author": "jbmay",
   "logo": "assets/logo.svg"
