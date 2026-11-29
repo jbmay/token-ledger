@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.3](https://github.com/jbmay/token-ledger/compare/v0.1.2...v0.1.3) (2026-11-29)
+
+
+### Features
+
+* simplify pricing page and add a dashboard screenshot to the readme ([92f4dfb](https://github.com/jbmay/token-ledger/commit/92f4dfb8501609fdf900ed61b71a10bb94fc7077))
+
 ## [0.1.2](https://github.com/jbmay/token-ledger/compare/v0.1.1...v0.1.2) (2026-11-29)
 
 
