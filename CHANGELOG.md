@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.2](https://github.com/jbmay/token-ledger/compare/v0.1.1...v0.1.2) (2026-11-29)
+
+
+### Features
+
+* windows plugin installer ([14a5161](https://github.com/jbmay/token-ledger/commit/14a51610a4e8b5a73cfd0794540ba8b3656acffe))
+
 ## [0.1.1](https://github.com/jbmay/token-ledger/compare/v0.1.0...v0.1.1) (2026-11-28)
 
 
