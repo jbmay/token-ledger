@@ -1,6 +1,6 @@
 {
   "name": "codex-usage-tracker",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Outbound-only token usage collector that pushes numeric per-model token counts from Codex CLI rollouts to your self-hosted token-ledger server.",
   "author": {
     "name": "jbmay"
