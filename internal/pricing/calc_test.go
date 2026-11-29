@@ -11,22 +11,16 @@ func almostEqual(a, b, eps float64) bool {
 }
 
 func TestEngineEffectiveDateAndWildcardPrecedence(t *testing.T) {
-	prof := Profile{
-		ID:            "direct-api",
-		Name:          "Direct API",
-		Kind:          ProfileKindDirectAPI,
-		MarkupPercent: 0,
-	}
 	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	t1 := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 
 	rates := []ModelRate{
-		{ID: "wild", ProfileID: prof.ID, ModelPattern: "gemini-4-carbon*", EffectiveFrom: t0, Unit: UnitUSDPer1M, InputRate: 2.0, CacheReadRate: 0.1, OutputRate: 10.0},
-		{ID: "wild-v2", ProfileID: prof.ID, ModelPattern: "gemini-4-carbon*", EffectiveFrom: t1, Unit: UnitUSDPer1M, InputRate: 4.0, CacheReadRate: 0.2, OutputRate: 20.0},
-		{ID: "exact", ProfileID: prof.ID, ModelPattern: "gemini-4-carbon-high", EffectiveFrom: t0, Unit: UnitUSDPer1M, InputRate: 3.0, CacheReadRate: 0.15, OutputRate: 15.0},
+		{ID: "wild", ModelPattern: "gemini-4-carbon*", EffectiveFrom: t0, Unit: UnitUSDPer1M, InputRate: 2.0, CacheReadRate: 0.1, OutputRate: 10.0},
+		{ID: "wild-v2", ModelPattern: "gemini-4-carbon*", EffectiveFrom: t1, Unit: UnitUSDPer1M, InputRate: 4.0, CacheReadRate: 0.2, OutputRate: 20.0},
+		{ID: "exact", ModelPattern: "gemini-4-carbon-high", EffectiveFrom: t0, Unit: UnitUSDPer1M, InputRate: 3.0, CacheReadRate: 0.15, OutputRate: 15.0},
 	}
 
-	eng := NewEngine(prof, rates)
+	eng := NewEngine(rates)
 
 	// Exact match beats wildcard.
 	resExact := eng.Evaluate(TokenUsage{
@@ -65,34 +59,31 @@ func TestEngineEffectiveDateAndWildcardPrecedence(t *testing.T) {
 	}
 }
 
-func TestEngineCreditProfileAndMarkup(t *testing.T) {
-	prof := Profile{
-		ID:               "credit-consumption",
-		Kind:             ProfileKindCreditConsumption,
-		DollarsPerCredit: 0.01, // $10 per 1,000 credits
-		MarkupPercent:    20,   // +20%
-	}
+func TestEngineCacheAndFallbackPricing(t *testing.T) {
 	rates := []ModelRate{
 		{
-			ID:            "c1",
-			ProfileID:     prof.ID,
-			ModelPattern:  "claude-opus-5-5*",
-			EffectiveFrom: time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC),
-			Unit:          UnitCreditsPer1M,
-			InputRate:     400,  // 400 credits / 1M = $4 base
-			OutputRate:    2000, // 2000 credits / 1M = $20 base
+			ID:             "c1",
+			ModelPattern:   "claude-opus-5-5*",
+			EffectiveFrom:  time.Date(2025, 6, 1, 0, 0, 0, 0, time.UTC),
+			Unit:           UnitUSDPer1M,
+			InputRate:      4.0,
+			CacheReadRate:  0.2,
+			CacheWriteRate: 5.0,
+			OutputRate:     20.0,
 		},
 	}
-	eng := NewEngine(prof, rates)
+	eng := NewEngine(rates)
+	// Even if usage predates EffectiveFrom, fallback uses earliest rule cleanly.
 	res := eng.Evaluate(TokenUsage{
-		Model:        "claude-opus-5-5-high",
-		OccurredAt:   time.Date(2026, 11, 26, 0, 0, 0, 0, time.UTC),
-		InputTokens:  500_000, // 200 credits = $2
-		OutputTokens: 250_000, // 500 credits = $5
+		Model:            "claude-opus-5-5-high",
+		OccurredAt:       time.Date(2025, 1, 15, 0, 0, 0, 0, time.UTC),
+		InputTokens:      500_000,   // $2.00
+		CacheReadTokens:  1_000_000, // $0.20
+		CacheWriteTokens: 200_000,   // $1.00
+		OutputTokens:     250_000,   // $5.00
 	})
-	// Base = $7, +20% = $8.40, credits = 840
-	if !almostEqual(res.USD, 8.40, 1e-9) || !almostEqual(res.Credits, 840, 1e-6) {
-		t.Fatalf("expected $8.40 / 840 credits, got %+v", res)
+	if !res.Matched || !almostEqual(res.USD, 8.20, 1e-9) {
+		t.Fatalf("expected $8.20, got %+v", res)
 	}
 }
 

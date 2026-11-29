@@ -1,5 +1,5 @@
-// Package pricing implements effective-dated model rate resolution,
-// Direct API vs Credit Consumption cost evaluation, and billing-cycle ROI math.
+// Package pricing implements effective-dated USD model rate resolution and
+// billing-cycle subscription ROI math.
 package pricing
 
 import (
@@ -10,33 +10,17 @@ import (
 )
 
 const (
-	ProfileKindDirectAPI         = "direct_api"
-	ProfileKindCreditConsumption = "credit_consumption"
-
+	DefaultProfileID = "direct-api"
 	UnitUSDPer1M     = "usd_per_1m"
-	UnitCreditsPer1M = "credits_per_1m"
 )
 
-// Profile defines a named valuation lens (e.g. Direct API vs Credit Consumption).
-type Profile struct {
-	ID               string    `json:"id"`
-	Name             string    `json:"name"`
-	Kind             string    `json:"kind"`
-	Description      string    `json:"description,omitempty"`
-	DollarsPerCredit float64   `json:"dollars_per_credit"`
-	MarkupPercent    float64   `json:"markup_percent"`
-	IsDefault        bool      `json:"is_default"`
-	CreatedAt        time.Time `json:"created_at"`
-	UpdatedAt        time.Time `json:"updated_at"`
-}
-
-// ModelRate represents an effective-dated per-1M-token rate rule inside a profile.
+// ModelRate represents an effective-dated USD per 1M token rate rule.
 type ModelRate struct {
 	ID             string    `json:"id"`
-	ProfileID      string    `json:"profile_id"`
+	ProfileID      string    `json:"profile_id,omitempty"`
 	ModelPattern   string    `json:"model_pattern"`
 	EffectiveFrom  time.Time `json:"effective_from"`
-	Unit           string    `json:"unit"`
+	Unit           string    `json:"unit,omitempty"`
 	InputRate      float64   `json:"input_rate"`
 	CacheReadRate  float64   `json:"cache_read_rate"`
 	CacheWriteRate float64   `json:"cache_write_rate"`
@@ -70,20 +54,18 @@ type TokenUsage struct {
 	OutputTokens     int64
 }
 
-// CostResult holds the evaluated USD and optional credit figures for a usage record.
+// CostResult holds the evaluated USD cost and matched rule metadata for a usage record.
 type CostResult struct {
 	USD       float64
-	Credits   float64
 	Matched   bool
 	RateID    string
 	RuleMatch string
 }
 
-// Engine evaluates token usage against a single profile's effective-dated rate cards.
+// Engine evaluates token usage against effective-dated USD rate cards.
 type Engine struct {
-	profile    Profile
-	exact      map[string][]ModelRate // model -> sorted descending by EffectiveFrom
-	wildcards  []wildcardGroup        // sorted longest prefix first
+	exact     map[string][]ModelRate // model -> sorted descending by EffectiveFrom
+	wildcards []wildcardGroup        // sorted longest prefix first
 }
 
 type wildcardGroup struct {
@@ -91,17 +73,13 @@ type wildcardGroup struct {
 	rates  []ModelRate // sorted descending by EffectiveFrom
 }
 
-// NewEngine compiles a profile and its rate rules for fast lookups.
-func NewEngine(profile Profile, rates []ModelRate) *Engine {
+// NewEngine compiles rate rules for fast model/date lookups.
+func NewEngine(rates []ModelRate) *Engine {
 	e := &Engine{
-		profile: profile,
-		exact:   make(map[string][]ModelRate),
+		exact: make(map[string][]ModelRate),
 	}
 	wildMap := make(map[string][]ModelRate)
 	for _, r := range rates {
-		if r.ProfileID != "" && r.ProfileID != profile.ID {
-			continue
-		}
 		pat := strings.ToLower(strings.TrimSpace(r.ModelPattern))
 		if pat == "" {
 			continue
@@ -173,40 +151,19 @@ func pickEffective(sortedDesc []ModelRate, at time.Time) (ModelRate, bool) {
 	return sortedDesc[len(sortedDesc)-1], true
 }
 
-// Evaluate computes the USD and credit cost of a single usage step.
+// Evaluate computes the USD cost of a single usage step.
 func (e *Engine) Evaluate(u TokenUsage) CostResult {
 	rate, ok := e.ResolveRate(u.Model, u.OccurredAt)
 	if !ok {
 		return CostResult{}
 	}
-	raw := (float64(u.InputTokens)*rate.InputRate +
+	usd := (float64(u.InputTokens)*rate.InputRate +
 		float64(u.CacheReadTokens)*rate.CacheReadRate +
 		float64(u.CacheWriteTokens)*rate.CacheWriteRate +
 		float64(u.OutputTokens)*rate.OutputRate) / 1_000_000.0
 
-	var usd, credits float64
-	switch rate.Unit {
-	case UnitCreditsPer1M:
-		credits = raw
-		usd = raw * e.profile.DollarsPerCredit
-	default:
-		usd = raw
-	}
-
-	markupFactor := 1.0 + (e.profile.MarkupPercent / 100.0)
-	if markupFactor < 0 {
-		markupFactor = 0
-	}
-	usd *= markupFactor
-	if rate.Unit == UnitCreditsPer1M {
-		credits *= markupFactor
-	} else if e.profile.DollarsPerCredit > 0 {
-		credits = usd / e.profile.DollarsPerCredit
-	}
-
 	return CostResult{
 		USD:       usd,
-		Credits:   credits,
 		Matched:   true,
 		RateID:    rate.ID,
 		RuleMatch: rate.ModelPattern,

@@ -173,8 +173,8 @@ func TestAuthBoundariesAndEndToEndFlow(t *testing.T) {
 		t.Fatalf("unexpected KPI step counts: %+v", dash.KPIs)
 	}
 	// gemini-4-neon-xhigh: 1M input @ $3 + 0.1M output @ $15 = $4.50
-	if dash.KPIs.DirectAPIUSD < 4.49 || dash.KPIs.DirectAPIUSD > 4.51 {
-		t.Fatalf("expected DirectAPIUSD ~4.50, got %v", dash.KPIs.DirectAPIUSD)
+	if dash.KPIs.EstimatedUSD < 4.49 || dash.KPIs.EstimatedUSD > 4.51 {
+		t.Fatalf("expected EstimatedUSD ~4.50, got %v", dash.KPIs.EstimatedUSD)
 	}
 	if len(dash.UnpricedModels) != 1 || dash.UnpricedModels[0].Model != "brand-new-unpriced-model" {
 		t.Fatalf("expected unpriced model warning, got %+v", dash.UnpricedModels)
@@ -318,7 +318,7 @@ func TestSubscriptionScopedROIExcludesUncoveredUsage(t *testing.T) {
 		}
 	}
 
-	// Query dashboard across ALL harnesses in November 2026: ActiveUSD = $183, but ROI uses ONLY $33 covered agy usage!
+	// Query dashboard across ALL harnesses in November 2026: EstimatedUSD = $183, but ROI uses ONLY $33 covered agy usage!
 	rec = httptest.NewRecorder()
 	dashReq := httptest.NewRequest("GET", "/api/dashboard?from=2026-11-01&to=2026-11-30", nil)
 	dashReq.AddCookie(sessCookie)
@@ -333,11 +333,11 @@ func TestSubscriptionScopedROIExcludesUncoveredUsage(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &dash); err != nil {
 		t.Fatalf("decode dashboard: %v", err)
 	}
-	if dash.KPIs.CoveredActiveUSD < 32.99 || dash.KPIs.CoveredActiveUSD > 33.01 {
-		t.Fatalf("expected CoveredActiveUSD ~33.00, got %v", dash.KPIs.CoveredActiveUSD)
+	if dash.KPIs.CoveredUSD < 32.99 || dash.KPIs.CoveredUSD > 33.01 {
+		t.Fatalf("expected CoveredUSD ~33.00, got %v", dash.KPIs.CoveredUSD)
 	}
-	if dash.KPIs.UncoveredActiveUSD < 149.99 || dash.KPIs.UncoveredActiveUSD > 150.01 {
-		t.Fatalf("expected UncoveredActiveUSD ~150.00, got %v", dash.KPIs.UncoveredActiveUSD)
+	if dash.KPIs.UncoveredUSD < 149.99 || dash.KPIs.UncoveredUSD > 150.01 {
+		t.Fatalf("expected UncoveredUSD ~150.00, got %v", dash.KPIs.UncoveredUSD)
 	}
 	if dash.KPIs.SubscriptionCostUSD != 20 {
 		t.Fatalf("expected SubscriptionCostUSD=20, got %v", dash.KPIs.SubscriptionCostUSD)
@@ -416,9 +416,9 @@ func TestCatalogSyncDryRunAndApply(t *testing.T) {
 		t.Fatalf("catalog sources failed: %d %s", rec.Code, rec.Body.String())
 	}
 
-	// Dry-run sync previews adding brand-new-model-x to Direct API without persisting it.
+	// Dry-run sync previews adding brand-new-model-x without persisting it.
 	rec = httptest.NewRecorder()
-	dryReq := httptest.NewRequest("POST", "/api/pricing/catalog/sync", strings.NewReader(`{"sources":["models.dev","antigravity"],"profile_id":"direct-api","scope":"used","mode":"add_missing","dry_run":true}`))
+	dryReq := httptest.NewRequest("POST", "/api/pricing/catalog/sync", strings.NewReader(`{"sources":["models.dev","antigravity"],"scope":"used","mode":"add_missing","dry_run":true}`))
 	dryReq.Header.Set("X-Requested-With", "fetch")
 	dryReq.AddCookie(sessCookie)
 	srv.ServeHTTP(rec, dryReq)
@@ -433,7 +433,7 @@ func TestCatalogSyncDryRunAndApply(t *testing.T) {
 
 	// Apply sync persists rate and dashboard prices the event ($2 + $8 = $10).
 	rec = httptest.NewRecorder()
-	applyReq := httptest.NewRequest("POST", "/api/pricing/catalog/sync", strings.NewReader(`{"sources":["models.dev","antigravity"],"profile_id":"direct-api","scope":"used","mode":"add_missing","dry_run":false}`))
+	applyReq := httptest.NewRequest("POST", "/api/pricing/catalog/sync", strings.NewReader(`{"sources":["models.dev","antigravity"],"scope":"used","mode":"add_missing","dry_run":false}`))
 	applyReq.Header.Set("X-Requested-With", "fetch")
 	applyReq.AddCookie(sessCookie)
 	srv.ServeHTTP(rec, applyReq)
@@ -449,8 +449,8 @@ func TestCatalogSyncDryRunAndApply(t *testing.T) {
 		KPIs dashboardKPIs `json:"kpis"`
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &dash)
-	if dash.KPIs.DirectAPIUSD < 9.99 || dash.KPIs.DirectAPIUSD > 10.01 || dash.KPIs.UnpricedSteps != 0 {
-		t.Fatalf("expected DirectAPIUSD ~10.00 with 0 unpriced steps after catalog sync, got %+v", dash.KPIs)
+	if dash.KPIs.EstimatedUSD < 9.99 || dash.KPIs.EstimatedUSD > 10.01 || dash.KPIs.UnpricedSteps != 0 {
+		t.Fatalf("expected EstimatedUSD ~10.00 with 0 unpriced steps after catalog sync, got %+v", dash.KPIs)
 	}
 }
 

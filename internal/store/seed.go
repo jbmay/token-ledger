@@ -17,52 +17,25 @@ type seedRateDef struct {
 	notes     string
 }
 
-// SeedDefaultPricing inserts default "Direct API" and "Credit Consumption"
-// pricing profiles and starter model rate cards when the database has no
-// pricing profiles yet.
+// SeedDefaultPricing ensures the internal default pricing profile exists and
+// inserts starter USD per 1M token model rate cards when the database has no
+// model rates yet.
 func (s *Store) SeedDefaultPricing(ctx context.Context) error {
+	if err := s.EnsureDefaultPricingProfile(ctx); err != nil {
+		return err
+	}
+
 	var count int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM pricing_profiles`).Scan(&count); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM model_rates`).Scan(&count); err != nil {
 		return err
 	}
 	if count > 0 {
 		return nil
 	}
 
-	now := time.Now().UTC()
 	baseEff := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
 	dec2026 := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	jan2027 := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
-
-	directProfile := pricing.Profile{
-		ID:               "direct-api",
-		Name:             "Direct API",
-		Kind:             pricing.ProfileKindDirectAPI,
-		Description:      "Pay-as-you-go provider API token rates (USD per 1M tokens).",
-		DollarsPerCredit: 0,
-		MarkupPercent:    0,
-		IsDefault:        true,
-		CreatedAt:        now,
-		UpdatedAt:        now,
-	}
-	creditProfile := pricing.Profile{
-		ID:               "credit-consumption",
-		Name:             "Credit Consumption",
-		Kind:             pricing.ProfileKindCreditConsumption,
-		Description:      "Consumption-with-credits valuation ($0.01/credit default; adjust $/credit, markup %, or per-model credit rates to match your plan).",
-		DollarsPerCredit: 0.01,
-		MarkupPercent:    0,
-		IsDefault:        false,
-		CreatedAt:        now,
-		UpdatedAt:        now,
-	}
-
-	if _, err := s.UpsertProfile(ctx, directProfile); err != nil {
-		return err
-	}
-	if _, err := s.UpsertProfile(ctx, creditProfile); err != nil {
-		return err
-	}
 
 	defaults := []seedRateDef{
 		// Gemini 4 & Orchestrators
@@ -126,7 +99,7 @@ func (s *Store) SeedDefaultPricing(ctx context.Context) error {
 
 	for _, d := range defaults {
 		if _, err := s.UpsertModelRate(ctx, pricing.ModelRate{
-			ProfileID:      directProfile.ID,
+			ProfileID:      pricing.DefaultProfileID,
 			ModelPattern:   d.pattern,
 			EffectiveFrom:  d.effective,
 			Unit:           pricing.UnitUSDPer1M,
@@ -134,21 +107,6 @@ func (s *Store) SeedDefaultPricing(ctx context.Context) error {
 			CacheReadRate:  d.cacheRead,
 			CacheWriteRate: d.cacheWr,
 			OutputRate:     d.output,
-			Notes:          d.notes,
-		}); err != nil {
-			return err
-		}
-		// Seed equivalent credit rates at 100 credits = $1 ($0.01/credit) so credit
-		// valuation works immediately and can be tuned per-model or via $/credit.
-		if _, err := s.UpsertModelRate(ctx, pricing.ModelRate{
-			ProfileID:      creditProfile.ID,
-			ModelPattern:   d.pattern,
-			EffectiveFrom:  d.effective,
-			Unit:           pricing.UnitCreditsPer1M,
-			InputRate:      d.input * 100,
-			CacheReadRate:  d.cacheRead * 100,
-			CacheWriteRate: d.cacheWr * 100,
-			OutputRate:     d.output * 100,
 			Notes:          d.notes,
 		}); err != nil {
 			return err

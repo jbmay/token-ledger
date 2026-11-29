@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"path/filepath"
 	"testing"
 	"time"
@@ -19,13 +20,18 @@ func TestSQLiteStoreEndToEnd(t *testing.T) {
 	}
 	defer func() { _ = st.Close() }()
 
-	// Seeded pricing profiles exist.
-	profiles, err := st.ListProfiles(ctx)
+	// Seeded USD model rate cards exist.
+	rates, err := st.ListModelRates(ctx)
 	if err != nil {
-		t.Fatalf("ListProfiles: %v", err)
+		t.Fatalf("ListModelRates: %v", err)
 	}
-	if len(profiles) < 2 {
-		t.Fatalf("expected >= 2 seeded profiles, got %d", len(profiles))
+	if len(rates) < 10 {
+		t.Fatalf("expected seeded model rates, got %d", len(rates))
+	}
+	for _, rt := range rates {
+		if rt.Unit != pricing.UnitUSDPer1M || rt.ProfileID != pricing.DefaultProfileID {
+			t.Fatalf("unexpected non-USD seeded rate: %+v", rt)
+		}
 	}
 
 	// API token creation, auth, revocation.
@@ -127,5 +133,51 @@ func TestSQLiteStoreEndToEnd(t *testing.T) {
 	}
 	if _, err := st.LookupSession(ctx, cookie); err == nil {
 		t.Fatal("expected deleted session to fail lookup")
+	}
+}
+
+func TestMigrationV2RemovesCreditProfilesAndRates(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "legacy.db")
+
+	rawDB, err := sql.Open("sqlite", "file:"+dbPath+"?_pragma=foreign_keys(ON)")
+	if err != nil {
+		t.Fatalf("open legacy db: %v", err)
+	}
+	for _, stmt := range append([]string{
+		`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)`,
+	}, migrations[0].sqlite...) {
+		if _, err := rawDB.ExecContext(ctx, stmt); err != nil {
+			_ = rawDB.Close()
+			t.Fatalf("apply legacy v1 schema: %v", err)
+		}
+	}
+	if _, err := rawDB.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (1, '2026-11-26T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rawDB.ExecContext(ctx, `INSERT INTO pricing_profiles (id, name, kind, description, dollars_per_credit, markup_percent, is_default, created_at, updated_at) VALUES
+		('direct-api', 'Direct API', 'direct_api', '', 0, 0, 1, '2026-11-26T00:00:00Z', '2026-11-26T00:00:00Z'),
+		('credit-consumption', 'Credit Consumption', 'credit_consumption', '', 0.01, 0, 0, '2026-11-26T00:00:00Z', '2026-11-26T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rawDB.ExecContext(ctx, `INSERT INTO model_rates (id, profile_id, model_pattern, effective_from, unit, input_rate, cache_read_rate, cache_write_rate, output_rate, notes, created_at, updated_at) VALUES
+		('r-usd', 'direct-api', 'custom-usd-model', '2025-01-01T00:00:00Z', 'usd_per_1m', 2.5, 0.25, 0, 10.0, 'keep me', '2026-11-26T00:00:00Z', '2026-11-26T00:00:00Z'),
+		('r-cr', 'credit-consumption', 'custom-usd-model', '2025-01-01T00:00:00Z', 'credits_per_1m', 250, 25, 0, 1000, 'drop me', '2026-11-26T00:00:00Z', '2026-11-26T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	_ = rawDB.Close()
+
+	st, err := Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("Open migrated db: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+
+	rates, err := st.ListModelRates(ctx)
+	if err != nil {
+		t.Fatalf("ListModelRates: %v", err)
+	}
+	if len(rates) != 1 || rates[0].ID != "r-usd" || rates[0].InputRate != 2.5 {
+		t.Fatalf("expected only r-usd preserved after v2 migration, got %+v", rates)
 	}
 }

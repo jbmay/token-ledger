@@ -184,110 +184,35 @@ func (s *Store) DeleteAPIToken(ctx context.Context, id string) error {
 	return nil
 }
 
-// --- Pricing Profiles ---
+// --- Model Rates ---
 
-func (s *Store) ListProfiles(ctx context.Context) ([]pricing.Profile, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, name, kind, description, dollars_per_credit, markup_percent, is_default, created_at, updated_at
-		FROM pricing_profiles ORDER BY is_default DESC, name ASC`)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	out := []pricing.Profile{}
-	for rows.Next() {
-		var p pricing.Profile
-		var rawC, rawU any
-		if err := rows.Scan(&p.ID, &p.Name, &p.Kind, &p.Description, &p.DollarsPerCredit, &p.MarkupPercent, &p.IsDefault, &rawC, &rawU); err != nil {
-			return nil, err
-		}
-		if p.CreatedAt, err = scanTime(rawC); err != nil {
-			return nil, err
-		}
-		if p.UpdatedAt, err = scanTime(rawU); err != nil {
-			return nil, err
-		}
-		out = append(out, p)
-	}
-	return out, rows.Err()
-}
-
-func (s *Store) UpsertProfile(ctx context.Context, p pricing.Profile) (pricing.Profile, error) {
-	p.Name = strings.TrimSpace(p.Name)
-	if p.Name == "" {
-		return p, errors.New("profile name is required")
-	}
-	if p.ID == "" {
-		p.ID = newID()
-	}
-	if p.Kind != pricing.ProfileKindCreditConsumption {
-		p.Kind = pricing.ProfileKindDirectAPI
-	}
+// EnsureDefaultPricingProfile guarantees the single internal USD profile row
+// exists so foreign keys on model_rates are always satisfied.
+func (s *Store) EnsureDefaultPricingProfile(ctx context.Context) error {
 	now := time.Now().UTC()
-	if p.CreatedAt.IsZero() {
-		p.CreatedAt = now
-	}
-	p.UpdatedAt = now
-
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return p, err
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	if p.IsDefault {
-		if _, err := tx.ExecContext(ctx, s.rebind(`UPDATE pricing_profiles SET is_default = ? WHERE id <> ?`), false, p.ID); err != nil {
-			return p, err
-		}
-	}
-
-	_, err = tx.ExecContext(
+	_, err := s.db.ExecContext(
 		ctx,
 		s.rebind(`INSERT INTO pricing_profiles (id, name, kind, description, dollars_per_credit, markup_percent, is_default, created_at, updated_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT (id) DO UPDATE SET
-				name = excluded.name,
-				kind = excluded.kind,
-				description = excluded.description,
-				dollars_per_credit = excluded.dollars_per_credit,
-				markup_percent = excluded.markup_percent,
-				is_default = excluded.is_default,
-				updated_at = excluded.updated_at`),
-		p.ID, p.Name, p.Kind, p.Description, p.DollarsPerCredit, p.MarkupPercent, p.IsDefault, s.dbTime(p.CreatedAt), s.dbTime(p.UpdatedAt),
+			ON CONFLICT (id) DO NOTHING`),
+		pricing.DefaultProfileID,
+		"USD Rate Cards",
+		"usd",
+		"Effective-dated USD per 1M token rate cards.",
+		0.0,
+		0.0,
+		true,
+		s.dbTime(now),
+		s.dbTime(now),
 	)
-	if err != nil {
-		return p, err
-	}
-	if err := tx.Commit(); err != nil {
-		return p, err
-	}
-	return p, nil
+	return err
 }
 
-func (s *Store) DeleteProfile(ctx context.Context, id string) error {
-	res, err := s.db.ExecContext(ctx, s.rebind(`DELETE FROM pricing_profiles WHERE id = ?`), strings.TrimSpace(id))
-	if err != nil {
-		return err
-	}
-	n, _ := res.RowsAffected()
-	if n == 0 {
-		return ErrNotFound
-	}
-	return nil
-}
-
-// --- Model Rates ---
-
-func (s *Store) ListModelRates(ctx context.Context, profileID string) ([]pricing.ModelRate, error) {
+func (s *Store) ListModelRates(ctx context.Context) ([]pricing.ModelRate, error) {
 	query := `SELECT id, profile_id, model_pattern, effective_from, unit, input_rate, cache_read_rate, cache_write_rate, output_rate, notes, created_at, updated_at
-		FROM model_rates`
-	var args []any
-	if strings.TrimSpace(profileID) != "" {
-		query += ` WHERE profile_id = ?`
-		args = append(args, strings.TrimSpace(profileID))
-	}
-	query += ` ORDER BY model_pattern ASC, effective_from DESC`
+		FROM model_rates ORDER BY model_pattern ASC, effective_from DESC`
 
-	rows, err := s.db.QueryContext(ctx, s.rebind(query), args...)
+	rows, err := s.db.QueryContext(ctx, query)
 	if err != nil {
 		return nil, err
 	}
@@ -315,19 +240,17 @@ func (s *Store) ListModelRates(ctx context.Context, profileID string) ([]pricing
 }
 
 func (s *Store) UpsertModelRate(ctx context.Context, r pricing.ModelRate) (pricing.ModelRate, error) {
-	r.ProfileID = strings.TrimSpace(r.ProfileID)
+	r.ProfileID = pricing.DefaultProfileID
+	r.Unit = pricing.UnitUSDPer1M
 	r.ModelPattern = strings.ToLower(strings.TrimSpace(r.ModelPattern))
-	if r.ProfileID == "" {
-		return r, errors.New("profile_id is required")
-	}
 	if r.ModelPattern == "" {
 		return r, errors.New("model_pattern is required")
 	}
-	if r.Unit != pricing.UnitCreditsPer1M {
-		r.Unit = pricing.UnitUSDPer1M
-	}
 	if r.InputRate < 0 || r.CacheReadRate < 0 || r.CacheWriteRate < 0 || r.OutputRate < 0 {
 		return r, errors.New("rates must be non-negative")
+	}
+	if err := s.EnsureDefaultPricingProfile(ctx); err != nil {
+		return r, err
 	}
 	now := time.Now().UTC()
 	if r.EffectiveFrom.IsZero() {

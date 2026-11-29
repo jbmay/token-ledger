@@ -10,7 +10,7 @@ variables:
   - name: IMAGE_TAG
     default: "dev"
   - name: DEV_LISTEN_ADDR
-    default: "127.0.0.1:8788"
+    default: "0.0.0.0:8788"
   - name: DEV_DB_PATH
     default: "./data/token-ledger-dev.db"
   - name: DEV_ADMIN_USERNAME

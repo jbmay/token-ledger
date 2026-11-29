@@ -101,13 +101,6 @@ func roundRate6(v float64) float64 {
 	return math.Round(v*1_000_000) / 1_000_000
 }
 
-func roundRate4(v float64) float64 {
-	if v < 0 || math.IsNaN(v) || math.IsInf(v, 0) {
-		return 0
-	}
-	return math.Round(v*10_000) / 10_000
-}
-
 func unprefixedSlug(raw string) (provider, slug string) {
 	clean := strings.ToLower(strings.TrimSpace(raw))
 	if idx := strings.LastIndex(clean, "/"); idx >= 0 {
@@ -592,14 +585,12 @@ type CatalogSyncOptions struct {
 
 // CatalogSyncAction represents a planned rate insertion or update.
 type CatalogSyncAction struct {
-	Action      string    // "add" or "update"
-	ProfileID   string    `json:"profile_id"`
-	ProfileName string    `json:"profile_name"`
-	Source      string    `json:"source"`
-	Rate        ModelRate `json:"rate"`
+	Action string    // "add" or "update"
+	Source string    `json:"source"`
+	Rate   ModelRate `json:"rate"`
 }
 
-// CatalogSyncPlan summarizes planned changes against a single Profile.
+// CatalogSyncPlan summarizes planned changes against the USD rate card set.
 type CatalogSyncPlan struct {
 	Actions         []CatalogSyncAction
 	UnchangedCount  int
@@ -701,26 +692,7 @@ func matchObservedEntries(obs string, entries []CatalogEntry) []CatalogEntry {
 	return nil
 }
 
-func convertEntryForProfile(p Profile, e CatalogEntry) (unit string, in, cr, cw, out float64) {
-	if p.Kind == ProfileKindCreditConsumption && p.DollarsPerCredit > 0 {
-		dpc := p.DollarsPerCredit
-		return UnitCreditsPer1M,
-			roundRate4(e.InputRate / dpc),
-			roundRate4(e.CacheReadRate / dpc),
-			roundRate4(e.CacheWriteRate / dpc),
-			roundRate4(e.OutputRate / dpc)
-	}
-	return UnitUSDPer1M,
-		roundRate6(e.InputRate),
-		roundRate6(e.CacheReadRate),
-		roundRate6(e.CacheWriteRate),
-		roundRate6(e.OutputRate)
-}
-
-func ratesApproxEqual(r ModelRate, unit string, in, cr, cw, out float64) bool {
-	if r.Unit != unit {
-		return false
-	}
+func ratesApproxEqual(r ModelRate, in, cr, cw, out float64) bool {
 	const eps = 1e-4
 	return math.Abs(r.InputRate-in) <= eps &&
 		math.Abs(r.CacheReadRate-cr) <= eps &&
@@ -728,9 +700,8 @@ func ratesApproxEqual(r ModelRate, unit string, in, cr, cw, out float64) bool {
 		math.Abs(r.OutputRate-out) <= eps
 }
 
-// BuildCatalogSyncPlan resolves which catalog rates should be added or updated for one profile.
+// BuildCatalogSyncPlan resolves which catalog USD rates should be added or updated.
 func BuildCatalogSyncPlan(
-	profile Profile,
 	existingRates []ModelRate,
 	observedModels []string,
 	entries []CatalogEntry,
@@ -806,7 +777,7 @@ func BuildCatalogSyncPlan(
 		}
 	}
 
-	eng := NewEngine(profile, existingRates)
+	eng := NewEngine(existingRates)
 	existingByPatternDate := make(map[string]ModelRate, len(existingRates))
 	for _, rt := range existingRates {
 		k := strings.ToLower(strings.TrimSpace(rt.ModelPattern)) + "|" + rt.EffectiveFrom.UTC().Format("2006-01-02")
@@ -825,31 +796,33 @@ func BuildCatalogSyncPlan(
 		if eff.IsZero() {
 			eff = baselineEffectiveDate
 		}
-		unit, inR, crR, cwR, outR := convertEntryForProfile(profile, cand)
+		inR := roundRate6(cand.InputRate)
+		crR := roundRate6(cand.CacheReadRate)
+		cwR := roundRate6(cand.CacheWriteRate)
+		outR := roundRate6(cand.OutputRate)
 		if inR <= 0 && outR <= 0 {
 			continue
 		}
 
 		exactKey := pat + "|" + eff.Format("2006-01-02")
 		if ex, ok := existingByPatternDate[exactKey]; ok {
-			if ratesApproxEqual(ex, unit, inR, crR, cwR, outR) {
+			if ratesApproxEqual(ex, inR, crR, cwR, outR) {
 				plan.UnchangedCount++
 				continue
 			}
 			if mode == "update_changed" {
 				updated := ex
-				updated.Unit = unit
+				updated.ProfileID = DefaultProfileID
+				updated.Unit = UnitUSDPer1M
 				updated.InputRate = inR
 				updated.CacheReadRate = crR
 				updated.CacheWriteRate = cwR
 				updated.OutputRate = outR
 				updated.Notes = cand.Notes
 				plan.Actions = append(plan.Actions, CatalogSyncAction{
-					Action:      "update",
-					ProfileID:   profile.ID,
-					ProfileName: profile.Name,
-					Source:      cand.Source,
-					Rate:        updated,
+					Action: "update",
+					Source: cand.Source,
+					Rate:   updated,
 				})
 				existingByPatternDate[exactKey] = updated
 			} else {
@@ -860,10 +833,10 @@ func BuildCatalogSyncPlan(
 
 		if cand.HasExplicitDate {
 			newRate := ModelRate{
-				ProfileID:      profile.ID,
+				ProfileID:      DefaultProfileID,
 				ModelPattern:   pat,
 				EffectiveFrom:  eff,
-				Unit:           unit,
+				Unit:           UnitUSDPer1M,
 				InputRate:      inR,
 				CacheReadRate:  crR,
 				CacheWriteRate: cwR,
@@ -871,11 +844,9 @@ func BuildCatalogSyncPlan(
 				Notes:          cand.Notes,
 			}
 			plan.Actions = append(plan.Actions, CatalogSyncAction{
-				Action:      "add",
-				ProfileID:   profile.ID,
-				ProfileName: profile.Name,
-				Source:      cand.Source,
-				Rate:        newRate,
+				Action: "add",
+				Source: cand.Source,
+				Rate:   newRate,
 			})
 			existingByPatternDate[exactKey] = newRate
 			continue
@@ -884,10 +855,10 @@ func BuildCatalogSyncPlan(
 		curRule, matched := eng.ResolveRate(pat, today)
 		if !matched {
 			newRate := ModelRate{
-				ProfileID:      profile.ID,
+				ProfileID:      DefaultProfileID,
 				ModelPattern:   pat,
 				EffectiveFrom:  baselineEffectiveDate,
-				Unit:           unit,
+				Unit:           UnitUSDPer1M,
 				InputRate:      inR,
 				CacheReadRate:  crR,
 				CacheWriteRate: cwR,
@@ -895,17 +866,15 @@ func BuildCatalogSyncPlan(
 				Notes:          cand.Notes,
 			}
 			plan.Actions = append(plan.Actions, CatalogSyncAction{
-				Action:      "add",
-				ProfileID:   profile.ID,
-				ProfileName: profile.Name,
-				Source:      cand.Source,
-				Rate:        newRate,
+				Action: "add",
+				Source: cand.Source,
+				Rate:   newRate,
 			})
 			existingByPatternDate[pat+"|"+baselineEffectiveDate.Format("2006-01-02")] = newRate
 			continue
 		}
 
-		if ratesApproxEqual(curRule, unit, inR, crR, cwR, outR) {
+		if ratesApproxEqual(curRule, inR, crR, cwR, outR) {
 			plan.UnchangedCount++
 			continue
 		}
@@ -916,31 +885,30 @@ func BuildCatalogSyncPlan(
 
 		todayKey := pat + "|" + today.Format("2006-01-02")
 		if exToday, hasToday := existingByPatternDate[todayKey]; hasToday {
-			if ratesApproxEqual(exToday, unit, inR, crR, cwR, outR) {
+			if ratesApproxEqual(exToday, inR, crR, cwR, outR) {
 				plan.UnchangedCount++
 				continue
 			}
 			updated := exToday
-			updated.Unit = unit
+			updated.ProfileID = DefaultProfileID
+			updated.Unit = UnitUSDPer1M
 			updated.InputRate = inR
 			updated.CacheReadRate = crR
 			updated.CacheWriteRate = cwR
 			updated.OutputRate = outR
 			updated.Notes = cand.Notes
 			plan.Actions = append(plan.Actions, CatalogSyncAction{
-				Action:      "update",
-				ProfileID:   profile.ID,
-				ProfileName: profile.Name,
-				Source:      cand.Source,
-				Rate:        updated,
+				Action: "update",
+				Source: cand.Source,
+				Rate:   updated,
 			})
 			existingByPatternDate[todayKey] = updated
 		} else {
 			newRate := ModelRate{
-				ProfileID:      profile.ID,
+				ProfileID:      DefaultProfileID,
 				ModelPattern:   pat,
 				EffectiveFrom:  today,
-				Unit:           unit,
+				Unit:           UnitUSDPer1M,
 				InputRate:      inR,
 				CacheReadRate:  crR,
 				CacheWriteRate: cwR,
@@ -948,11 +916,9 @@ func BuildCatalogSyncPlan(
 				Notes:          cand.Notes,
 			}
 			plan.Actions = append(plan.Actions, CatalogSyncAction{
-				Action:      "add",
-				ProfileID:   profile.ID,
-				ProfileName: profile.Name,
-				Source:      cand.Source,
-				Rate:        newRate,
+				Action: "add",
+				Source: cand.Source,
+				Rate:   newRate,
 			})
 			existingByPatternDate[todayKey] = newRate
 		}

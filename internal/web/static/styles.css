@@ -199,7 +199,6 @@ input:focus, select:focus, textarea:focus {
 .kpi-card { display: flex; flex-direction: column; gap: 6px; }
 .kpi-label { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
 .kpi-value { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; }
-.kpi-value.small-val { font-size: 20px; }
 .kpi-sub { font-size: 12px; color: var(--muted); }
 .positive { color: #34d399; }
 .negative { color: #f87171; }
@@ -248,15 +247,6 @@ input:focus, select:focus, textarea:focus {
 }
 .data-table th.num { text-align: right; }
 .data-table tbody tr:hover { background: rgba(255, 255, 255, 0.025); }
-
-/* Profiles Grid */
-.profiles-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-  gap: 12px;
-}
-.profile-card { display: flex; flex-direction: column; gap: 8px; }
-.profile-meta { display: flex; flex-wrap: wrap; gap: 8px; font-size: 12px; color: var(--muted); }
 
 /* Modal & Toast */
 .modal-backdrop {

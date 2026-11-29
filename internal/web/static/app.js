@@ -26,7 +26,6 @@ const state = {
   breakdownMetric: 'usd',
   selectedModel: '',
   dashboard: null,
-  profiles: [],
   rates: [],
   subscriptions: [],
   tokens: [],
@@ -290,8 +289,6 @@ function buildQueryParams() {
     params.set('to', tomorrow.toISOString());
   }
 
-  const profileId = $('filter-profile').value;
-  if (profileId) params.set('profile_id', profileId);
   if ($('filter-harness').value) params.set('harness', $('filter-harness').value);
   if ($('filter-host').value) params.set('host_id', $('filter-host').value);
   if ($('filter-project').value) params.set('project', $('filter-project').value);
@@ -320,15 +317,8 @@ async function loadDashboard() {
     const params = buildQueryParams();
     const data = await api(`/api/dashboard?${params.toString()}`);
     state.dashboard = data;
-    state.profiles = data.profiles || [];
     state.subscriptions = data.subscriptions || [];
 
-    syncSelectOptions(
-      $('filter-profile'),
-      state.profiles.map((p) => ({ value: p.id, label: p.name })),
-      null,
-      data.active_profile?.id || ''
-    );
     const rawHarnesses = data.filters?.harnesses || [];
     const harnessOptions = [];
     if (rawHarnesses.some((h) => /^agy-/i.test(h))) {
@@ -363,24 +353,15 @@ function renderOverview() {
   const d = state.dashboard;
   if (!d) return;
   const k = d.kpis;
-  const activeProf = d.active_profile || { name: 'Estimated Value' };
 
-  $('kpi-active-label').textContent = `${activeProf.name} Value`;
-  $('kpi-active-usd').textContent = fmtUSD(k.active_usd);
+  $('kpi-active-label').textContent = 'Estimated Value';
+  $('kpi-active-usd').textContent = fmtUSD(k.estimated_usd);
   const subParts = [];
-  if (k.active_credits > 0) {
-    subParts.push(`${k.active_credits.toLocaleString(undefined, { maximumFractionDigits: 1 })} credits`);
-  }
-  if (k.covered_active_usd > 0 && k.uncovered_active_usd > 0) {
-    subParts.push(`Sub-covered ${fmtUSD(k.covered_active_usd)}`, `Consumption ${fmtUSD(k.uncovered_active_usd)}`);
+  if (k.covered_usd > 0 && k.uncovered_usd > 0) {
+    subParts.push(`Sub-covered ${fmtUSD(k.covered_usd)}`, `Consumption ${fmtUSD(k.uncovered_usd)}`);
   }
   subParts.push(`${k.priced_steps}/${k.total_steps} steps priced`);
   $('kpi-active-sub').textContent = subParts.join(' · ');
-
-  $('kpi-compare-val').textContent = `${fmtUSD(k.direct_api_usd)} / ${fmtUSD(k.credit_consumption_usd)}`;
-  $('kpi-compare-sub').textContent = k.credit_consumption_credits > 0
-    ? `Direct API vs Credit (${k.credit_consumption_credits.toLocaleString(undefined, { maximumFractionDigits: 0 })} cr)`
-    : 'Direct API vs Credit Consumption';
 
   $('kpi-sub-usd').textContent = fmtUSD(k.subscription_cost_usd);
   const subCount = k.active_subscriptions_count || 0;
@@ -394,14 +375,14 @@ function renderOverview() {
     const sign = k.net_savings_usd >= 0 ? '+' : '-';
     roiEl.textContent = `${sign}${fmtUSD(Math.abs(k.net_savings_usd))}`;
     roiEl.classList.add(k.net_savings_usd >= 0 ? 'positive' : 'negative');
-    let roiText = `${k.roi_multiplier.toFixed(2)}x on ${fmtUSD(k.covered_active_usd)} covered`;
-    if (k.uncovered_active_usd > 0) {
-      roiText += ` · ${fmtUSD(k.uncovered_active_usd)} non-sub excluded`;
+    let roiText = `${k.roi_multiplier.toFixed(2)}x on ${fmtUSD(k.covered_usd)} covered`;
+    if (k.uncovered_usd > 0) {
+      roiText += ` · ${fmtUSD(k.uncovered_usd)} non-sub excluded`;
     }
     $('kpi-roi-sub').textContent = roiText;
   } else {
     roiEl.textContent = '—';
-    $('kpi-roi-sub').textContent = k.uncovered_active_usd > 0
+    $('kpi-roi-sub').textContent = k.uncovered_usd > 0
       ? 'Consumption / pay-as-you-go only (no subscription)'
       : 'No active subscription in range';
   }
@@ -419,12 +400,12 @@ function renderOverview() {
     banner.appendChild(
       el('div', { class: 'row-between' }, [
         el('span', {
-          text: `${actionableUnpriced.length} model(s) have no matching rate card in "${activeProf.name}" (${actionableSteps} steps excluded from USD total):`,
+          text: `${actionableUnpriced.length} model(s) have no matching rate card (${actionableSteps} steps excluded from USD total):`,
         }),
         el('button', {
           class: 'btn btn-secondary btn-sm',
           text: 'Sync Public Catalog',
-          onclick: () => void openCatalogSyncModal(activeProf.id),
+          onclick: () => void openCatalogSyncModal(),
         }),
       ])
     );
@@ -436,7 +417,7 @@ function renderOverview() {
         el('button', {
           class: 'btn btn-primary btn-sm',
           text: '+ Add rate',
-          onclick: () => openRateModal({ profile_id: activeProf.id, model_pattern: u.model }),
+          onclick: () => openRateModal({ model_pattern: u.model }),
         }),
       ]);
       list.appendChild(chip);
@@ -448,8 +429,7 @@ function renderOverview() {
 
   // Charts.
   renderLegend($('cost-chart-legend'), [
-    { key: 'direct', label: 'Direct API ($)', color: '#3b82f6' },
-    { key: 'credit', label: 'Credit Consumption ($)', color: '#10b981' },
+    { key: 'estimated', label: 'Estimated Value ($)', color: '#3b82f6' },
   ]);
   renderCostChart($('cost-chart'), d.timeseries || []);
 
@@ -604,7 +584,7 @@ function breakdownMetricScore(r, metric, visibleSeries) {
     case 'steps':
       return r.steps || 0;
     default:
-      return r.active_usd || 0;
+      return r.estimated_usd || 0;
   }
 }
 
@@ -676,7 +656,7 @@ function renderBreakdown() {
   const tbody = $('breakdown-tbody');
   clearEl(tbody);
   if (rows.length === 0) {
-    tbody.appendChild(el('tr', {}, [el('td', { colspan: '10', class: 'muted', text: 'No usage events recorded for this filter.' })]));
+    tbody.appendChild(el('tr', {}, [el('td', { colspan: '8', class: 'muted', text: 'No usage events recorded for this filter.' })]));
     return;
   }
   for (const r of rows) {
@@ -688,7 +668,7 @@ function renderBreakdown() {
         el('button', {
           class: 'btn btn-secondary btn-sm',
           text: '+ Add rate',
-          onclick: () => openRateModal({ profile_id: d.active_profile?.id, model_pattern: r.key }),
+          onclick: () => openRateModal({ model_pattern: r.key }),
         })
       );
     }
@@ -717,9 +697,7 @@ function renderBreakdown() {
         el('td', { class: 'num', text: fmtTokens(r.cache_read_tokens) }),
         el('td', { class: 'num', text: fmtTokens(r.output_tokens) }),
         el('td', { class: 'num', text: fmtTokens(r.total_tokens) }),
-        valCell(r.direct_api_usd),
-        valCell(r.credit_usd),
-        valCell(r.active_usd),
+        valCell(r.estimated_usd),
         actionCell,
       ])
     );
@@ -727,7 +705,7 @@ function renderBreakdown() {
 }
 
 // Filter listeners
-['filter-preset', 'filter-profile', 'filter-harness', 'filter-host', 'filter-project', 'filter-granularity', 'filter-from', 'filter-to'].forEach((id) => {
+['filter-preset', 'filter-harness', 'filter-host', 'filter-project', 'filter-granularity', 'filter-from', 'filter-to'].forEach((id) => {
   $(id).addEventListener('change', () => {
     if (id === 'filter-preset') state.cycleOffset = 0;
     void loadDashboard();
@@ -776,84 +754,34 @@ $('export-json-btn').addEventListener('click', () => {
 // --- Pricing Tab ---
 async function loadPricing() {
   try {
-    const [pData, rData] = await Promise.all([api('/api/pricing/profiles'), api('/api/pricing/rates')]);
-    state.profiles = pData.profiles || [];
+    const rData = await api('/api/pricing/rates');
     state.rates = rData.rates || [];
-    renderProfiles();
-    syncSelectOptions(
-      $('rates-profile-filter'),
-      state.profiles.map((p) => ({ value: p.id, label: p.name })),
-      'All profiles'
-    );
     renderRates();
   } catch (err) {
     toast(`Failed to load pricing: ${err.message}`, 'err');
   }
 }
 
-function renderProfiles() {
-  const grid = $('profiles-grid');
-  clearEl(grid);
-  for (const p of state.profiles) {
-    const card = el('div', { class: 'card profile-card' }, [
-      el('div', { class: 'card-header' }, [
-        el('div', { class: 'row gap-sm' }, [
-          el('h3', { text: p.name }),
-          el('span', { class: `badge ${p.kind === 'credit_consumption' ? 'badge-green' : 'badge-blue'}`, text: p.kind === 'credit_consumption' ? 'Credits' : 'Direct API' }),
-          p.is_default ? el('span', { class: 'badge badge-amber', text: 'Default' }) : null,
-        ]),
-        el('div', { class: 'row gap-sm' }, [
-          el('button', { class: 'btn btn-ghost btn-sm', text: 'Edit', onclick: () => openProfileModal(p) }),
-          el('button', {
-            class: 'btn btn-danger btn-sm',
-            text: 'Delete',
-            onclick: async () => {
-              if (!confirm(`Delete profile "${p.name}" and all its model rates?`)) return;
-              try {
-                await api(`/api/pricing/profiles/${encodeURIComponent(p.id)}`, { method: 'DELETE' });
-                toast('Profile deleted');
-                await loadPricing();
-              } catch (err) {
-                toast(err.message, 'err');
-              }
-            },
-          }),
-        ]),
-      ]),
-      el('p', { class: 'muted small', text: p.description || 'No description' }),
-      el('div', { class: 'profile-meta' }, [
-        el('span', { text: `$/credit: ${p.dollars_per_credit ? `$${p.dollars_per_credit}` : 'n/a'}` }),
-        el('span', { text: `Markup: ${p.markup_percent || 0}%` }),
-      ]),
-    ]);
-    grid.appendChild(card);
-  }
-}
-
 function renderRates() {
-  const profFilter = $('rates-profile-filter').value;
   const search = $('rates-search').value.trim().toLowerCase();
   const tbody = $('rates-tbody');
   clearEl(tbody);
 
   const filtered = state.rates.filter((r) => {
-    if (profFilter && r.profile_id !== profFilter) return false;
     if (search && !r.model_pattern.toLowerCase().includes(search) && !(r.notes || '').toLowerCase().includes(search)) return false;
     return true;
   });
 
   if (filtered.length === 0) {
-    tbody.appendChild(el('tr', {}, [el('td', { colspan: '9', class: 'muted', text: 'No matching rate rules.' })]));
+    tbody.appendChild(el('tr', {}, [el('td', { colspan: '8', class: 'muted', text: 'No matching rate rules.' })]));
     return;
   }
 
   for (const r of filtered) {
-    const unitLabel = r.unit === 'credits_per_1m' ? 'credits / 1M' : 'USD / 1M';
     tbody.appendChild(
       el('tr', {}, [
         el('td', { class: 'mono', text: r.model_pattern }),
         el('td', { class: 'mono small', text: (r.effective_from || '').slice(0, 10) }),
-        el('td', { text: unitLabel }),
         el('td', { class: 'num', text: String(r.input_rate) }),
         el('td', { class: 'num', text: String(r.cache_read_rate) }),
         el('td', { class: 'num', text: String(r.cache_write_rate) }),
@@ -882,11 +810,9 @@ function renderRates() {
   }
 }
 
-$('rates-profile-filter').addEventListener('change', renderRates);
 $('rates-search').addEventListener('input', renderRates);
-$('add-profile-btn').addEventListener('click', () => openProfileModal({}));
-$('sync-catalog-btn').addEventListener('click', () => void openCatalogSyncModal($('rates-profile-filter').value || ''));
-$('add-rate-btn').addEventListener('click', () => openRateModal({ profile_id: $('rates-profile-filter').value || state.profiles[0]?.id || '' }));
+$('sync-catalog-btn').addEventListener('click', () => void openCatalogSyncModal());
+$('add-rate-btn').addEventListener('click', () => openRateModal({}));
 $('export-pricing-btn').addEventListener('click', () => { window.location.href = '/api/pricing/export'; });
 $('import-pricing-input').addEventListener('change', async (e) => {
   const file = e.target.files?.[0];
@@ -894,7 +820,7 @@ $('import-pricing-input').addEventListener('change', async (e) => {
   try {
     const text = await file.text();
     const res = await api('/api/pricing/import', { method: 'POST', body: text });
-    toast(`Imported ${res.imported_profiles} profile(s) and ${res.imported_rates} rate(s)`);
+    toast(`Imported ${res.imported_rates} rate(s)`);
     await loadPricing();
   } catch (err) {
     toast(`Import failed: ${err.message}`, 'err');
@@ -903,83 +829,15 @@ $('import-pricing-input').addEventListener('change', async (e) => {
   }
 });
 
-function openProfileModal(existing = {}) {
-  const nameIn = el('input', { value: existing.name || '', required: true });
-  const kindSel = el('select', {}, [
-    el('option', { value: 'direct_api', text: 'Direct API' }),
-    el('option', { value: 'credit_consumption', text: 'Credit Consumption' }),
-  ]);
-  kindSel.value = existing.kind || 'direct_api';
-  const dpcIn = el('input', { type: 'number', step: 'any', min: '0', value: existing.dollars_per_credit ?? 0 });
-  const markupIn = el('input', { type: 'number', step: 'any', value: existing.markup_percent ?? 0 });
-  const descIn = el('input', { value: existing.description || '' });
-  const defIn = el('input', { type: 'checkbox' });
-  defIn.checked = Boolean(existing.is_default);
-
-  const form = el('form', {
-    class: 'stack',
-    onsubmit: async (ev) => {
-      ev.preventDefault();
-      try {
-        await api('/api/pricing/profiles', {
-          method: 'POST',
-          body: JSON.stringify({
-            id: existing.id || '',
-            name: nameIn.value.trim(),
-            kind: kindSel.value,
-            description: descIn.value.trim(),
-            dollars_per_credit: Number(dpcIn.value || 0),
-            markup_percent: Number(markupIn.value || 0),
-            is_default: defIn.checked,
-          }),
-        });
-        closeModal();
-        toast('Profile saved');
-        await loadPricing();
-        await loadDashboard();
-      } catch (err) {
-        toast(err.message, 'err');
-      }
-    },
-  }, [
-    el('label', { class: 'field' }, [el('span', { text: 'Name' }), nameIn]),
-    el('div', { class: 'field-grid' }, [
-      el('label', { class: 'field' }, [el('span', { text: 'Kind' }), kindSel]),
-      el('label', { class: 'field' }, [el('span', { text: 'Markup (%)' }), markupIn]),
-    ]),
-    el('label', { class: 'field' }, [el('span', { text: 'Dollars per Credit (for credit profiles, e.g. 0.01)' }), dpcIn]),
-    el('label', { class: 'field' }, [el('span', { text: 'Description' }), descIn]),
-    el('label', { class: 'row gap-sm' }, [defIn, el('span', { text: 'Set as default valuation profile' })]),
-    el('div', { class: 'modal-footer' }, [
-      el('button', { type: 'button', class: 'btn btn-ghost', text: 'Cancel', onclick: closeModal }),
-      el('button', { type: 'submit', class: 'btn btn-primary', text: 'Save Profile' }),
-    ]),
-  ]);
-
-  openModal(existing.id ? 'Edit Pricing Profile' : 'New Pricing Profile', form);
-}
-
 function openRateModal(existing = {}) {
-  const profSel = el('select');
-  for (const p of state.profiles) {
-    profSel.appendChild(el('option', { value: p.id, text: p.name }));
-  }
-  profSel.value = existing.profile_id || state.profiles[0]?.id || '';
-
   const patIn = el('input', { value: existing.model_pattern || '', placeholder: 'e.g. gemini-4-neon* or exact slug', required: true });
   const effIn = el('input', { type: 'date', value: (existing.effective_from || '2025-01-01').slice(0, 10), required: true });
-  const unitSel = el('select', {}, [
-    el('option', { value: 'usd_per_1m', text: 'USD per 1M tokens' }),
-    el('option', { value: 'credits_per_1m', text: 'Credits per 1M tokens' }),
-  ]);
-  const selectedProf = state.profiles.find((p) => p.id === profSel.value);
-  unitSel.value = existing.unit || (selectedProf?.kind === 'credit_consumption' ? 'credits_per_1m' : 'usd_per_1m');
 
   const inRate = el('input', { type: 'number', step: 'any', min: '0', value: existing.input_rate ?? 0, required: true });
   const crRate = el('input', { type: 'number', step: 'any', min: '0', value: existing.cache_read_rate ?? 0, required: true });
   const cwRate = el('input', { type: 'number', step: 'any', min: '0', value: existing.cache_write_rate ?? 0 });
   const outRate = el('input', { type: 'number', step: 'any', min: '0', value: existing.output_rate ?? 0, required: true });
-  const notesIn = el('input', { value: existing.notes || '' });
+  const notesIn = el('input', { value: existing.notes || '', placeholder: 'Optional notes (for credit plans, enter equivalent $/1M rate)' });
 
   const form = el('form', {
     class: 'stack',
@@ -990,10 +848,8 @@ function openRateModal(existing = {}) {
           method: 'POST',
           body: JSON.stringify({
             id: existing.id || '',
-            profile_id: profSel.value,
             model_pattern: patIn.value.trim(),
             effective_from: `${effIn.value}T00:00:00Z`,
-            unit: unitSel.value,
             input_rate: Number(inRate.value || 0),
             cache_read_rate: Number(crRate.value || 0),
             cache_write_rate: Number(cwRate.value || 0),
@@ -1011,18 +867,14 @@ function openRateModal(existing = {}) {
     },
   }, [
     el('div', { class: 'field-grid' }, [
-      el('label', { class: 'field' }, [el('span', { text: 'Pricing Profile' }), profSel]),
-      el('label', { class: 'field' }, [el('span', { text: 'Rate Unit' }), unitSel]),
-    ]),
-    el('div', { class: 'field-grid' }, [
       el('label', { class: 'field' }, [el('span', { text: 'Model Pattern (* suffix allowed)' }), patIn]),
       el('label', { class: 'field' }, [el('span', { text: 'Effective From (UTC)' }), effIn]),
     ]),
     el('div', { class: 'field-grid' }, [
-      el('label', { class: 'field' }, [el('span', { text: 'Input / 1M' }), inRate]),
-      el('label', { class: 'field' }, [el('span', { text: 'Cache Read / 1M' }), crRate]),
-      el('label', { class: 'field' }, [el('span', { text: 'Cache Write / 1M' }), cwRate]),
-      el('label', { class: 'field' }, [el('span', { text: 'Output / 1M' }), outRate]),
+      el('label', { class: 'field' }, [el('span', { text: 'Input ($/1M)' }), inRate]),
+      el('label', { class: 'field' }, [el('span', { text: 'Cache Read ($/1M)' }), crRate]),
+      el('label', { class: 'field' }, [el('span', { text: 'Cache Write ($/1M)' }), cwRate]),
+      el('label', { class: 'field' }, [el('span', { text: 'Output ($/1M)' }), outRate]),
     ]),
     el('label', { class: 'field' }, [el('span', { text: 'Notes' }), notesIn]),
     el('div', { class: 'modal-footer' }, [
@@ -1034,15 +886,10 @@ function openRateModal(existing = {}) {
   openModal(existing.id ? 'Edit Model Rate' : 'Add Model Rate', form);
 }
 
-async function openCatalogSyncModal(defaultProfileId = '') {
+async function openCatalogSyncModal() {
   try {
-    const [srcResp, profResp] = await Promise.all([
-      api('/api/pricing/catalog/sources'),
-      state.profiles.length ? Promise.resolve({ profiles: state.profiles }) : api('/api/pricing/profiles'),
-    ]);
+    const srcResp = await api('/api/pricing/catalog/sources');
     const sources = srcResp.sources || [];
-    const profiles = profResp.profiles || [];
-    state.profiles = profiles;
 
     const sourceCheckboxes = [];
     const sourceGrid = el('div', { class: 'checkbox-grid' });
@@ -1061,17 +908,6 @@ async function openCatalogSyncModal(defaultProfileId = '') {
       );
     }
 
-    const profSel = el('select', {}, [el('option', { value: 'all', text: 'All profiles (USD & scaled Credits)' })]);
-    for (const p of profiles) {
-      profSel.appendChild(el('option', { value: p.id, text: p.name }));
-    }
-    if (defaultProfileId) {
-      profSel.value = defaultProfileId;
-    } else {
-      const directProf = profiles.find((p) => p.kind === 'direct_api');
-      profSel.value = directProf ? directProf.id : 'all';
-    }
-
     const scopeSel = el('select', {}, [
       el('option', { value: 'used', text: 'Observed models only (keeps table focused)' }),
       el('option', { value: 'major', text: 'Major providers (OpenAI, Anthropic, Google, Antigravity)' }),
@@ -1088,7 +924,6 @@ async function openCatalogSyncModal(defaultProfileId = '') {
 
     const buildPayload = (dryRun) => ({
       sources: sourceCheckboxes.filter((c) => c.checked).map((c) => c.value),
-      profile_id: profSel.value,
       scope: scopeSel.value,
       mode: modeSel.value,
       dry_run: dryRun,
@@ -1119,7 +954,6 @@ async function openCatalogSyncModal(defaultProfileId = '') {
           tbody.appendChild(
             el('tr', {}, [
               el('td', {}, [el('span', { class: `badge ${it.action === 'update' ? 'badge-blue' : 'badge-green'}`, text: it.action })]),
-              el('td', { class: 'small', text: it.profile_name }),
               el('td', { class: 'mono small', text: it.model_pattern }),
               el('td', { class: 'mono small', text: it.effective_from }),
               el('td', { class: 'num small', text: `${it.input_rate} / ${it.cache_read_rate} / ${it.output_rate}` }),
@@ -1133,10 +967,9 @@ async function openCatalogSyncModal(defaultProfileId = '') {
               el('thead', {}, [
                 el('tr', {}, [
                   el('th', { text: 'Action' }),
-                  el('th', { text: 'Profile' }),
                   el('th', { text: 'Model' }),
                   el('th', { text: 'Effective' }),
-                  el('th', { class: 'num', text: 'In / Cache / Out' }),
+                  el('th', { class: 'num', text: 'In / Cache / Out ($/1M)' }),
                   el('th', { text: 'Source' }),
                 ]),
               ]),
@@ -1182,10 +1015,9 @@ async function openCatalogSyncModal(defaultProfileId = '') {
     applyBtn.addEventListener('click', () => void runSync(false));
 
     const content = el('div', { class: 'stack' }, [
-      el('div', { class: 'muted small', text: 'Fetch rates from public catalogs. Existing manual entries stay protected unless Update Changed is chosen (which adds a new effective date for today).' }),
+      el('div', { class: 'muted small', text: 'Fetch USD per 1M token rates from public catalogs. Existing manual entries stay protected unless Update Changed is chosen (which adds a new effective date for today).' }),
       sourceGrid,
       el('div', { class: 'field-grid' }, [
-        el('label', { class: 'field' }, [el('span', { text: 'Target Profile' }), profSel]),
         el('label', { class: 'field' }, [el('span', { text: 'Model Scope' }), scopeSel]),
         el('label', { class: 'field' }, [el('span', { text: 'Merge Mode' }), modeSel]),
       ]),

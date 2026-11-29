@@ -85,10 +85,6 @@
 
           <div class="toolbar-group">
             <label class="inline-field">
-              <span>Valuation</span>
-              <select id="filter-profile"></select>
-            </label>
-            <label class="inline-field">
               <span>Harness</span>
               <select id="filter-harness"><option value="">All harnesses</option></select>
             </label>
@@ -127,11 +123,6 @@
             <div class="kpi-label" id="kpi-active-label">Estimated Value</div>
             <div class="kpi-value" id="kpi-active-usd">$0.00</div>
             <div class="kpi-sub" id="kpi-active-sub">&mdash;</div>
-          </div>
-          <div class="card kpi-card">
-            <div class="kpi-label">API vs. Credits</div>
-            <div class="kpi-value small-val" id="kpi-compare-val">$0.00 / $0.00</div>
-            <div class="kpi-sub" id="kpi-compare-sub">&mdash;</div>
           </div>
           <div class="card kpi-card">
             <div class="kpi-label">Subscription Spend</div>
@@ -235,9 +226,7 @@
                   <th class="num">Cache Read</th>
                   <th class="num">Output</th>
                   <th class="num">Total Tokens</th>
-                  <th class="num">Direct API</th>
-                  <th class="num">Credit Value</th>
-                  <th class="num">Active Value</th>
+                  <th class="num">Est. Value</th>
                   <th></th>
                 </tr>
               </thead>
@@ -251,8 +240,8 @@
       <section id="tab-pricing" class="tab-panel hidden">
         <div class="section-header">
           <div>
-            <h2>Pricing Profiles &amp; Effective-Dated Rate Cards</h2>
-            <p class="muted">Compare Direct API rates against Credit Consumption rates ($/credit or markup %). Updating rates retroactively recalculates all historical data.</p>
+            <h2>Model Rate Cards (USD / 1M Tokens)</h2>
+            <p class="muted">Effective-dated USD per 1M token rate cards. Updating rates retroactively recalculates all historical data. For credit-based providers, calculate and enter the equivalent USD per 1M token rate.</p>
           </div>
           <div class="row gap-sm">
             <button id="sync-catalog-btn" class="btn btn-primary btn-sm">Sync Public Catalog</button>
@@ -261,17 +250,13 @@
               Import JSON
               <input id="import-pricing-input" type="file" accept="application/json" hidden>
             </label>
-            <button id="add-profile-btn" class="btn btn-secondary btn-sm">+ New Profile</button>
           </div>
         </div>
-
-        <div id="profiles-grid" class="profiles-grid"></div>
 
         <div class="card">
           <div class="card-header">
             <div class="row gap-sm">
-              <h3>Model Rate Cards</h3>
-              <select id="rates-profile-filter"></select>
+              <h3>Rate Cards</h3>
               <input id="rates-search" type="search" placeholder="Filter model pattern...">
             </div>
             <button id="add-rate-btn" class="btn btn-primary btn-sm">+ Add Model Rate</button>
@@ -282,11 +267,10 @@
                 <tr>
                   <th>Model Pattern</th>
                   <th>Effective From</th>
-                  <th>Unit</th>
-                  <th class="num">Input / 1M</th>
-                  <th class="num">Cache Read / 1M</th>
-                  <th class="num">Cache Write / 1M</th>
-                  <th class="num">Output / 1M</th>
+                  <th class="num">Input ($/1M)</th>
+                  <th class="num">Cache Read ($/1M)</th>
+                  <th class="num">Cache Write ($/1M)</th>
+                  <th class="num">Output ($/1M)</th>
                   <th>Notes</th>
                   <th></th>
                 </tr>

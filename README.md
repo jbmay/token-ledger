@@ -11,7 +11,7 @@ A lightweight, security-first centralized LLM token consumption & subscription R
   - **Web UI & Admin** uses Argon2id password login + `HttpOnly` server-side session cookies, with **optional OIDC (Authorization Code + PKCE)** and explicit email/subject allowlists.
 - **Dual database support:** Pure-Go SQLite (WAL mode, zero CGO) for local dev/testing, and PostgreSQL (`pgx`) for Kubernetes production.
 - **Zero-Node embedded Web UI:** Single static Go binary with embedded vanilla ES modules and crisp pure-SVG charts (`embed.FS`).
-- **Dynamic valuation & ROI:** Effective-dated per-model rate cards supporting multiple named pricing profiles (**Direct API** vs **Credit Consumption** with `$/credit` or markup `%`), compared against tracked monthly subscriptions across billing cycles or custom date ranges.
+- **Dynamic valuation & ROI:** Effective-dated USD per 1M token model rate cards (customizable per model or credit-equivalent rate), compared against tracked monthly subscriptions across billing cycles or custom date ranges.
 
 ## Quick Start (Local Dev)
 
@@ -215,4 +215,8 @@ Additional helper tasks include `maru run build-release-binaries`, `maru run bui
   - Cross-compiled `token-ledger-collector` (`linux/{amd64,arm64}`, `darwin/{amd64,arm64}`, `windows/{amd64,arm64}`), single-EXE Windows installers (`token-ledger-setup-windows-{amd64,arm64}.exe`), `token-ledger-server` (`linux/{amd64,arm64}`, `darwin/{amd64,arm64}`) binaries, `agy-usage-tracker` (`.tar.gz`, `.zip`), `codex-usage-tracker` (`.tar.gz`), and `SHA256SUMS.txt` to the GitHub Release;
   - Multi-arch container image (`linux/amd64`, `linux/arm64`) pushed to `ghcr.io/<owner>/token-ledger`;
   - Packaged Helm chart pushed to `oci://ghcr.io/<owner>/charts/token-ledger` and attached as a `.tgz` asset on the GitHub Release.
+
+## Screenshot
+
+![Token Ledger main dashboard](assets/ledger-dashboard.png)
 

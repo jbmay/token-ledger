@@ -88,14 +88,12 @@ func TestParsePublicCatalogFormats(t *testing.T) {
 	}
 }
 
-func TestBuildCatalogSyncPlanMergeAndCreditScaling(t *testing.T) {
-	directProf := Profile{ID: "direct-api", Name: "Direct API", Kind: ProfileKindDirectAPI}
+func TestBuildCatalogSyncPlanMerge(t *testing.T) {
 	now := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
 
 	existing := []ModelRate{
 		{
 			ID:            "existing-gpt",
-			ProfileID:     "direct-api",
 			ModelPattern:  "gpt-5*",
 			EffectiveFrom: time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC),
 			Unit:          UnitUSDPer1M,
@@ -128,7 +126,7 @@ func TestBuildCatalogSyncPlanMergeAndCreditScaling(t *testing.T) {
 	observed := []string{"claude-opus-4.6", "gpt-5.4-2026-03-01", "custom-internal-model"}
 
 	// add_missing adds unpriced claude-opus-4.6, skips gpt-5.4 because gpt-5* already matches, and reports custom-internal-model unmatched.
-	planAdd := BuildCatalogSyncPlan(directProf, existing, observed, entries, CatalogSyncOptions{
+	planAdd := BuildCatalogSyncPlan(existing, observed, entries, CatalogSyncOptions{
 		Scope: "used",
 		Mode:  "add_missing",
 		Now:   now,
@@ -141,7 +139,7 @@ func TestBuildCatalogSyncPlanMergeAndCreditScaling(t *testing.T) {
 	}
 
 	// update_changed adds a new effective date (today) for gpt-5.4-2026-03-01 instead of clobbering historical wildcard pricing.
-	planUpd := BuildCatalogSyncPlan(directProf, existing, observed, entries, CatalogSyncOptions{
+	planUpd := BuildCatalogSyncPlan(existing, observed, entries, CatalogSyncOptions{
 		Scope: "used",
 		Mode:  "update_changed",
 		Now:   now,
@@ -156,26 +154,18 @@ func TestBuildCatalogSyncPlanMergeAndCreditScaling(t *testing.T) {
 	// Same-day exact update reuses existing Rate.ID so UpsertModelRate won't duplicate rows.
 	sameDayExisting := append(existing, ModelRate{
 		ID:            "exact-row-id",
-		ProfileID:     "direct-api",
 		ModelPattern:  "claude-opus-4.6",
 		EffectiveFrom: time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC),
 		Unit:          UnitUSDPer1M,
 		InputRate:     4.0,
 		OutputRate:    20.0,
 	})
-	planReuseID := BuildCatalogSyncPlan(directProf, sameDayExisting, []string{"claude-opus-4.6"}, entries, CatalogSyncOptions{
+	planReuseID := BuildCatalogSyncPlan(sameDayExisting, []string{"claude-opus-4.6"}, entries, CatalogSyncOptions{
 		Scope: "used",
 		Mode:  "update_changed",
 		Now:   now,
 	})
 	if len(planReuseID.Actions) != 1 || planReuseID.Actions[0].Action != "update" || planReuseID.Actions[0].Rate.ID != "exact-row-id" {
 		t.Fatalf("expected existing Rate ID preserved on update, got %+v", planReuseID.Actions)
-	}
-
-	// Credit profile scales USD/1M into credits/1M using DollarsPerCredit.
-	creditProf := Profile{ID: "credit-consumption", Kind: ProfileKindCreditConsumption, DollarsPerCredit: 0.01}
-	creditPlan := BuildCatalogSyncPlan(creditProf, nil, []string{"claude-opus-4.6"}, entries, CatalogSyncOptions{Scope: "used", Now: now})
-	if len(creditPlan.Actions) != 1 || creditPlan.Actions[0].Rate.Unit != UnitCreditsPer1M || !almostEqual(creditPlan.Actions[0].Rate.InputRate, 500, 1e-4) {
-		t.Fatalf("expected credit-scaled rate 500 credits/1M, got %+v", creditPlan.Actions)
 	}
 }

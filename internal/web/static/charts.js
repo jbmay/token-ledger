@@ -102,7 +102,7 @@ export function renderCostChart(container, timeseries) {
 
   const maxVal = Math.max(
     0.01,
-    ...timeseries.map((d) => Math.max(d.direct_api_usd || 0, d.credit_usd || 0, d.active_usd || 0))
+    ...timeseries.map((d) => d.estimated_usd || 0)
   );
 
   const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, class: 'chart-svg' });
@@ -120,22 +120,15 @@ export function renderCostChart(container, timeseries) {
   const xAt = (i) => timeseries.length === 1 ? padL + plotW / 2 : padL + (i / (timeseries.length - 1)) * plotW;
   const yAt = (v) => padT + plotH * (1 - Math.max(0, v) / maxVal);
 
-  const drawSeries = (key, color, fillAlpha) => {
-    const pts = timeseries.map((d, i) => [xAt(i), yAt(d[key] || 0)]);
-    if (pts.length > 1) {
-      const lineD = pts.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
-      if (fillAlpha > 0) {
-        const areaD = `${lineD} L${pts[pts.length - 1][0].toFixed(1)},${(padT + plotH).toFixed(1)} L${pts[0][0].toFixed(1)},${(padT + plotH).toFixed(1)} Z`;
-        svg.appendChild(svgEl('path', { d: areaD, fill: color, 'fill-opacity': fillAlpha }));
-      }
-      svg.appendChild(svgEl('path', { d: lineD, fill: 'none', stroke: color, 'stroke-width': 2, 'stroke-linejoin': 'round' }));
-    } else if (pts.length === 1) {
-      svg.appendChild(svgEl('circle', { cx: pts[0][0], cy: pts[0][1], r: 4, fill: color }));
-    }
-  };
-
-  drawSeries('direct_api_usd', '#3b82f6', 0.16);
-  drawSeries('credit_usd', '#10b981', 0.10);
+  const pts = timeseries.map((d, i) => [xAt(i), yAt(d.estimated_usd || 0)]);
+  if (pts.length > 1) {
+    const lineD = pts.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
+    const areaD = `${lineD} L${pts[pts.length - 1][0].toFixed(1)},${(padT + plotH).toFixed(1)} L${pts[0][0].toFixed(1)},${(padT + plotH).toFixed(1)} Z`;
+    svg.appendChild(svgEl('path', { d: areaD, fill: '#3b82f6', 'fill-opacity': 0.18 }));
+    svg.appendChild(svgEl('path', { d: lineD, fill: 'none', stroke: '#3b82f6', 'stroke-width': 2, 'stroke-linejoin': 'round' }));
+  } else if (pts.length === 1) {
+    svg.appendChild(svgEl('circle', { cx: pts[0][0], cy: pts[0][1], r: 4, fill: '#3b82f6' }));
+  }
 
   const step = Math.max(1, Math.ceil(timeseries.length / 6));
   for (let i = 0; i < timeseries.length; i += step) {
@@ -148,11 +141,9 @@ export function renderCostChart(container, timeseries) {
     x1: 0, y1: padT, x2: 0, y2: padT + plotH,
     stroke: '#475569', 'stroke-width': 1, 'stroke-dasharray': '3 3', visibility: 'hidden',
   });
-  const directDot = svgEl('circle', { r: 4, fill: '#3b82f6', stroke: '#0c1017', 'stroke-width': 1.5, visibility: 'hidden' });
-  const creditDot = svgEl('circle', { r: 4, fill: '#10b981', stroke: '#0c1017', 'stroke-width': 1.5, visibility: 'hidden' });
+  const valueDot = svgEl('circle', { r: 4, fill: '#3b82f6', stroke: '#0c1017', 'stroke-width': 1.5, visibility: 'hidden' });
   svg.appendChild(crosshair);
-  svg.appendChild(directDot);
-  svg.appendChild(creditDot);
+  svg.appendChild(valueDot);
 
   const sliceW = Math.max(8, plotW / Math.max(1, timeseries.length));
   timeseries.forEach((d, i) => {
@@ -168,21 +159,17 @@ export function renderCostChart(container, timeseries) {
       crosshair.setAttribute('x1', cx);
       crosshair.setAttribute('x2', cx);
       crosshair.setAttribute('visibility', 'visible');
-      directDot.setAttribute('cx', cx);
-      directDot.setAttribute('cy', yAt(d.direct_api_usd || 0));
-      directDot.setAttribute('visibility', 'visible');
-      creditDot.setAttribute('cx', cx);
-      creditDot.setAttribute('cy', yAt(d.credit_usd || 0));
-      creditDot.setAttribute('visibility', 'visible');
+      valueDot.setAttribute('cx', cx);
+      valueDot.setAttribute('cy', yAt(d.estimated_usd || 0));
+      valueDot.setAttribute('visibility', 'visible');
       showTooltip(
         evt,
-        `${d.bucket}\nDirect API: ${fmtUSD(d.direct_api_usd)}\nCredits: ${fmtUSD(d.credit_usd)}\nSteps: ${d.steps} · Tokens: ${fmtTokens(d.total_tokens)}`
+        `${d.bucket}\nEst. Value: ${fmtUSD(d.estimated_usd)}\nSteps: ${d.steps} · Tokens: ${fmtTokens(d.total_tokens)}`
       );
     });
     rect.addEventListener('mouseleave', () => {
       crosshair.setAttribute('visibility', 'hidden');
-      directDot.setAttribute('visibility', 'hidden');
-      creditDot.setAttribute('visibility', 'hidden');
+      valueDot.setAttribute('visibility', 'hidden');
       hideTooltip();
     });
     svg.appendChild(rect);
@@ -584,7 +571,7 @@ function rowMetricValue(r, metric, visibleSeries) {
     case 'steps':
       return r.steps || 0;
     default:
-      return r.active_usd || 0;
+      return r.estimated_usd || 0;
   }
 }
 
@@ -597,7 +584,7 @@ export function renderHorizontalBreakdown(container, rows, opts = {}) {
   const seriesToUse = visibleSeries.length > 0 ? visibleSeries : TOKEN_SERIES_META;
 
   let metric = opts.metric || 'usd';
-  if (metric === 'usd' && !rows.some((r) => (r.active_usd || 0) > 0)) {
+  if (metric === 'usd' && !rows.some((r) => (r.estimated_usd || 0) > 0)) {
     metric = 'tokens';
   }
 
@@ -688,7 +675,7 @@ export function renderHorizontalBreakdown(container, rows, opts = {}) {
     ];
     if ((r.cache_write_tokens || 0) > 0) tipLines.push(`Cache Write: ${fmtTokens(r.cache_write_tokens)}`);
     tipLines.push(`Output: ${fmtTokens(r.output_tokens)}${(r.thinking_tokens || 0) > 0 ? ` · Thinking: ${fmtTokens(r.thinking_tokens)}` : ''}`);
-    tipLines.push(`Est. Value: ${isUnidentifiedNoVal ? '— (unidentified model)' : fmtUSD(r.active_usd)}${typeof opts.onSelect === 'function' ? ' (click to filter)' : ''}`);
+    tipLines.push(`Est. Value: ${isUnidentifiedNoVal ? '— (unidentified model)' : fmtUSD(r.estimated_usd)}${typeof opts.onSelect === 'function' ? ' (click to filter)' : ''}`);
 
     hit.addEventListener('mousemove', (evt) => {
       if (!isSelected) rowBg.setAttribute('fill-opacity', '0.05');

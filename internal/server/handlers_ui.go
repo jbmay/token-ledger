@@ -24,15 +24,11 @@ type dashboardKPIs struct {
 	OutputTokens             int64   `json:"output_tokens"`
 	ThinkingTokens           int64   `json:"thinking_tokens"`
 	TotalTokens              int64   `json:"total_tokens"`
-	ActiveUSD                float64 `json:"active_usd"`
-	ActiveCredits            float64 `json:"active_credits"`
-	CoveredActiveUSD         float64 `json:"covered_active_usd"`
-	UncoveredActiveUSD       float64 `json:"uncovered_active_usd"`
+	EstimatedUSD             float64 `json:"estimated_usd"`
+	CoveredUSD               float64 `json:"covered_usd"`
+	UncoveredUSD             float64 `json:"uncovered_usd"`
 	CoveredSteps             int64   `json:"covered_steps"`
 	UncoveredSteps           int64   `json:"uncovered_steps"`
-	DirectAPIUSD             float64 `json:"direct_api_usd"`
-	CreditConsumptionUSD     float64 `json:"credit_consumption_usd"`
-	CreditConsumptionCredits float64 `json:"credit_consumption_credits"`
 	SubscriptionCostUSD      float64 `json:"subscription_cost_usd"`
 	ActiveSubscriptionsCount int     `json:"active_subscriptions_count"`
 	NetSavingsUSD            float64 `json:"net_savings_usd"`
@@ -50,10 +46,7 @@ type breakdownRow struct {
 	OutputTokens     int64   `json:"output_tokens"`
 	ThinkingTokens   int64   `json:"thinking_tokens"`
 	TotalTokens      int64   `json:"total_tokens"`
-	ActiveUSD        float64 `json:"active_usd"`
-	ActiveCredits    float64 `json:"active_credits"`
-	DirectAPIUSD     float64 `json:"direct_api_usd"`
-	CreditUSD        float64 `json:"credit_usd"`
+	EstimatedUSD     float64 `json:"estimated_usd"`
 	Priced           bool    `json:"priced"`
 	Covered          bool    `json:"covered"`
 }
@@ -67,9 +60,7 @@ type timeBucket struct {
 	OutputTokens     int64   `json:"output_tokens"`
 	ThinkingTokens   int64   `json:"thinking_tokens"`
 	TotalTokens      int64   `json:"total_tokens"`
-	ActiveUSD        float64 `json:"active_usd"`
-	DirectAPIUSD     float64 `json:"direct_api_usd"`
-	CreditUSD        float64 `json:"credit_usd"`
+	EstimatedUSD     float64 `json:"estimated_usd"`
 }
 
 type unpricedModelInfo struct {
@@ -137,61 +128,12 @@ func parseUsageFilter(r *http.Request) (store.UsageFilter, string, error) {
 	}, gran, nil
 }
 
-func (s *Server) loadPricingEngines(r *http.Request, requestedProfileID string) (
-	profiles []pricing.Profile,
-	activeProfile pricing.Profile,
-	activeEng *pricing.Engine,
-	directEng *pricing.Engine,
-	creditEng *pricing.Engine,
-	err error,
-) {
-	ctx := r.Context()
-	profiles, err = s.store.ListProfiles(ctx)
+func (s *Server) loadPricingEngine(r *http.Request) (*pricing.Engine, error) {
+	rates, err := s.store.ListModelRates(r.Context())
 	if err != nil {
-		return
+		return nil, err
 	}
-	allRates, err := s.store.ListModelRates(ctx, "")
-	if err != nil {
-		return
-	}
-	ratesByProfile := make(map[string][]pricing.ModelRate, len(profiles))
-	for _, rt := range allRates {
-		ratesByProfile[rt.ProfileID] = append(ratesByProfile[rt.ProfileID], rt)
-	}
-
-	var directProf, creditProf *pricing.Profile
-	reqID := strings.TrimSpace(requestedProfileID)
-	for i := range profiles {
-		p := profiles[i]
-		if reqID != "" && p.ID == reqID {
-			activeProfile = p
-		}
-		if activeProfile.ID == "" && p.IsDefault {
-			activeProfile = p
-		}
-		if directProf == nil && p.Kind == pricing.ProfileKindDirectAPI {
-			cp := p
-			directProf = &cp
-		}
-		if creditProf == nil && p.Kind == pricing.ProfileKindCreditConsumption {
-			cp := p
-			creditProf = &cp
-		}
-	}
-	if activeProfile.ID == "" && len(profiles) > 0 {
-		activeProfile = profiles[0]
-	}
-
-	if activeProfile.ID != "" {
-		activeEng = pricing.NewEngine(activeProfile, ratesByProfile[activeProfile.ID])
-	}
-	if directProf != nil {
-		directEng = pricing.NewEngine(*directProf, ratesByProfile[directProf.ID])
-	}
-	if creditProf != nil {
-		creditEng = pricing.NewEngine(*creditProf, ratesByProfile[creditProf.ID])
-	}
-	return
+	return pricing.NewEngine(rates), nil
 }
 
 func bucketKey(t time.Time, gran string) string {
@@ -224,9 +166,9 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	profiles, activeProfile, activeEng, directEng, creditEng, err := s.loadPricingEngines(r, r.URL.Query().Get("profile_id"))
+	eng, err := s.loadPricingEngine(r)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to load pricing profiles")
+		writeError(w, http.StatusInternalServerError, "failed to load pricing rates")
 		return
 	}
 	records, err := s.store.QueryUsage(ctx, filter)
@@ -253,13 +195,13 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	buckets := make(map[string]*timeBucket)
 	unpriced := make(map[string]*unpricedModelInfo)
 
-	addBreakdown := func(m map[string]*breakdownRow, key string, rec store.UsageRecord, actRes, dirRes, crRes pricing.CostResult) {
+	addBreakdown := func(m map[string]*breakdownRow, key string, rec store.UsageRecord, res pricing.CostResult) {
 		if key == "" {
 			key = "(none)"
 		}
 		row, ok := m[key]
 		if !ok {
-			row = &breakdownRow{Key: key, Priced: actRes.Matched}
+			row = &breakdownRow{Key: key, Priced: res.Matched}
 			m[key] = row
 		}
 		row.Steps++
@@ -269,11 +211,8 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 		row.OutputTokens += rec.OutputTokens
 		row.ThinkingTokens += rec.ThinkingTokens
 		row.TotalTokens += rec.InputTokens + rec.CacheReadTokens + rec.CacheWriteTokens + rec.OutputTokens
-		row.ActiveUSD += actRes.USD
-		row.ActiveCredits += actRes.Credits
-		row.DirectAPIUSD += dirRes.USD
-		row.CreditUSD += crRes.USD
-		if actRes.Matched {
+		row.EstimatedUSD += res.USD
+		if res.Matched {
 			row.Priced = true
 		}
 	}
@@ -294,15 +233,9 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 			CacheWriteTokens: rec.CacheWriteTokens,
 			OutputTokens:     rec.OutputTokens,
 		}
-		var actRes, dirRes, crRes pricing.CostResult
-		if activeEng != nil {
-			actRes = activeEng.Evaluate(usage)
-		}
-		if directEng != nil {
-			dirRes = directEng.Evaluate(usage)
-		}
-		if creditEng != nil {
-			crRes = creditEng.Evaluate(usage)
+		var costRes pricing.CostResult
+		if eng != nil {
+			costRes = eng.Evaluate(usage)
 		}
 
 		totalTok := rec.InputTokens + rec.CacheReadTokens + rec.CacheWriteTokens + rec.OutputTokens
@@ -313,22 +246,18 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 		kpis.OutputTokens += rec.OutputTokens
 		kpis.ThinkingTokens += rec.ThinkingTokens
 		kpis.TotalTokens += totalTok
-		kpis.ActiveUSD += actRes.USD
-		kpis.ActiveCredits += actRes.Credits
-		kpis.DirectAPIUSD += dirRes.USD
-		kpis.CreditConsumptionUSD += crRes.USD
-		kpis.CreditConsumptionCredits += crRes.Credits
+		kpis.EstimatedUSD += costRes.USD
 
 		covered := pricing.SubscriptionsCoverEvent(subs, rec.Harness, rec.OccurredAt)
 		if covered {
 			kpis.CoveredSteps++
-			kpis.CoveredActiveUSD += actRes.USD
+			kpis.CoveredUSD += costRes.USD
 		} else {
 			kpis.UncoveredSteps++
-			kpis.UncoveredActiveUSD += actRes.USD
+			kpis.UncoveredUSD += costRes.USD
 		}
 
-		if actRes.Matched {
+		if costRes.Matched {
 			kpis.PricedSteps++
 		} else {
 			kpis.UnpricedSteps++
@@ -349,8 +278,8 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
-		addBreakdown(byModel, rec.Model, rec, actRes, dirRes, crRes)
-		addBreakdown(byHarness, rec.Harness, rec, actRes, dirRes, crRes)
+		addBreakdown(byModel, rec.Model, rec, costRes)
+		addBreakdown(byHarness, rec.Harness, rec, costRes)
 		if covered {
 			hKey := rec.Harness
 			if hKey == "" {
@@ -360,8 +289,8 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 				row.Covered = true
 			}
 		}
-		addBreakdown(byHost, rec.HostID, rec, actRes, dirRes, crRes)
-		addBreakdown(byProject, rec.Project, rec, actRes, dirRes, crRes)
+		addBreakdown(byHost, rec.HostID, rec, costRes)
+		addBreakdown(byProject, rec.Project, rec, costRes)
 
 		bk := bucketKey(rec.OccurredAt, gran)
 		tb, ok := buckets[bk]
@@ -376,9 +305,7 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 		tb.OutputTokens += rec.OutputTokens
 		tb.ThinkingTokens += rec.ThinkingTokens
 		tb.TotalTokens += totalTok
-		tb.ActiveUSD += actRes.USD
-		tb.DirectAPIUSD += dirRes.USD
-		tb.CreditUSD += crRes.USD
+		tb.EstimatedUSD += costRes.USD
 	}
 
 	// Determine effective window for subscription cost comparison.
@@ -397,16 +324,12 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 		kpis.SubscriptionCostUSD = pricing.SubscriptionCostInRange(subs, effFrom, effTo, filter.Harness)
 		kpis.ActiveSubscriptionsCount = pricing.ActiveSubscriptionsCountInRange(subs, effFrom, effTo, filter.Harness)
 	}
-	kpis.ActiveUSD = roundMoney(kpis.ActiveUSD)
-	kpis.ActiveCredits = roundMoney(kpis.ActiveCredits)
-	kpis.CoveredActiveUSD = roundMoney(kpis.CoveredActiveUSD)
-	kpis.UncoveredActiveUSD = roundMoney(kpis.UncoveredActiveUSD)
-	kpis.DirectAPIUSD = roundMoney(kpis.DirectAPIUSD)
-	kpis.CreditConsumptionUSD = roundMoney(kpis.CreditConsumptionUSD)
-	kpis.CreditConsumptionCredits = roundMoney(kpis.CreditConsumptionCredits)
+	kpis.EstimatedUSD = roundMoney(kpis.EstimatedUSD)
+	kpis.CoveredUSD = roundMoney(kpis.CoveredUSD)
+	kpis.UncoveredUSD = roundMoney(kpis.UncoveredUSD)
 	if kpis.SubscriptionCostUSD > 0 {
-		kpis.NetSavingsUSD = roundMoney(kpis.CoveredActiveUSD - kpis.SubscriptionCostUSD)
-		kpis.ROIMultiplier = math.Round((kpis.CoveredActiveUSD/kpis.SubscriptionCostUSD)*100) / 100
+		kpis.NetSavingsUSD = roundMoney(kpis.CoveredUSD - kpis.SubscriptionCostUSD)
+		kpis.ROIMultiplier = math.Round((kpis.CoveredUSD/kpis.SubscriptionCostUSD)*100) / 100
 	} else {
 		kpis.NetSavingsUSD = 0
 		kpis.ROIMultiplier = 0
@@ -415,15 +338,12 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	sortBreakdown := func(m map[string]*breakdownRow) []breakdownRow {
 		out := make([]breakdownRow, 0, len(m))
 		for _, v := range m {
-			v.ActiveUSD = roundMoney(v.ActiveUSD)
-			v.ActiveCredits = roundMoney(v.ActiveCredits)
-			v.DirectAPIUSD = roundMoney(v.DirectAPIUSD)
-			v.CreditUSD = roundMoney(v.CreditUSD)
+			v.EstimatedUSD = roundMoney(v.EstimatedUSD)
 			out = append(out, *v)
 		}
 		sort.Slice(out, func(i, j int) bool {
-			if out[i].ActiveUSD != out[j].ActiveUSD {
-				return out[i].ActiveUSD > out[j].ActiveUSD
+			if out[i].EstimatedUSD != out[j].EstimatedUSD {
+				return out[i].EstimatedUSD > out[j].EstimatedUSD
 			}
 			if out[i].TotalTokens != out[j].TotalTokens {
 				return out[i].TotalTokens > out[j].TotalTokens
@@ -448,9 +368,7 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 
 	ts := make([]timeBucket, 0, len(buckets))
 	for _, b := range buckets {
-		b.ActiveUSD = roundMoney(b.ActiveUSD)
-		b.DirectAPIUSD = roundMoney(b.DirectAPIUSD)
-		b.CreditUSD = roundMoney(b.CreditUSD)
+		b.EstimatedUSD = roundMoney(b.EstimatedUSD)
 		ts = append(ts, *b)
 	}
 	sort.Slice(ts, func(i, j int) bool { return ts[i].Bucket < ts[j].Bucket })
@@ -472,8 +390,6 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 			"to":          effTo,
 			"granularity": gran,
 		},
-		"active_profile":  activeProfile,
-		"profiles":        profiles,
 		"kpis":            kpis,
 		"by_model":        sortBreakdown(byModel),
 		"by_harness":      sortBreakdown(byHarness),
@@ -505,7 +421,7 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	_, activeProfile, activeEng, directEng, creditEng, err := s.loadPricingEngines(r, r.URL.Query().Get("profile_id"))
+	eng, err := s.loadPricingEngine(r)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to load pricing")
 		return
@@ -518,13 +434,8 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 
 	type exportRow struct {
 		store.UsageRecord
-		ActiveProfileID          string  `json:"active_profile_id"`
-		ActiveUSD                float64 `json:"active_usd"`
-		ActiveCredits            float64 `json:"active_credits"`
-		DirectAPIUSD             float64 `json:"direct_api_usd"`
-		CreditConsumptionUSD     float64 `json:"credit_consumption_usd"`
-		CreditConsumptionCredits float64 `json:"credit_consumption_credits"`
-		Priced                   bool    `json:"priced"`
+		EstimatedUSD float64 `json:"estimated_usd"`
+		Priced       bool    `json:"priced"`
 	}
 
 	out := make([]exportRow, 0, len(records))
@@ -537,25 +448,14 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 			CacheWriteTokens: rec.CacheWriteTokens,
 			OutputTokens:     rec.OutputTokens,
 		}
-		var actRes, dirRes, crRes pricing.CostResult
-		if activeEng != nil {
-			actRes = activeEng.Evaluate(u)
-		}
-		if directEng != nil {
-			dirRes = directEng.Evaluate(u)
-		}
-		if creditEng != nil {
-			crRes = creditEng.Evaluate(u)
+		var costRes pricing.CostResult
+		if eng != nil {
+			costRes = eng.Evaluate(u)
 		}
 		out = append(out, exportRow{
-			UsageRecord:              rec,
-			ActiveProfileID:          activeProfile.ID,
-			ActiveUSD:                roundMoney(actRes.USD),
-			ActiveCredits:            roundMoney(actRes.Credits),
-			DirectAPIUSD:             roundMoney(dirRes.USD),
-			CreditConsumptionUSD:     roundMoney(crRes.USD),
-			CreditConsumptionCredits: roundMoney(crRes.Credits),
-			Priced:                   actRes.Matched,
+			UsageRecord:  rec,
+			EstimatedUSD: roundMoney(costRes.USD),
+			Priced:       costRes.Matched,
 		})
 	}
 
@@ -567,7 +467,6 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"exported_at": time.Now().UTC(),
-			"profile_id":  activeProfile.ID,
 			"count":       len(out),
 			"rows":        out,
 		})
@@ -581,8 +480,7 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 	_ = cw.Write([]string{
 		"occurred_at", "harness", "host_id", "project", "session_id", "step_id", "step_type",
 		"model", "input_tokens", "cache_read_tokens", "cache_write_tokens", "output_tokens",
-		"thinking_tokens", "direct_api_usd", "credit_consumption_usd", "credit_consumption_credits",
-		"active_profile_usd", "priced",
+		"thinking_tokens", "estimated_usd", "priced",
 	})
 	for _, row := range out {
 		_ = cw.Write([]string{
@@ -599,56 +497,17 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 			strconv.FormatInt(row.CacheWriteTokens, 10),
 			strconv.FormatInt(row.OutputTokens, 10),
 			strconv.FormatInt(row.ThinkingTokens, 10),
-			strconv.FormatFloat(row.DirectAPIUSD, 'f', 6, 64),
-			strconv.FormatFloat(row.CreditConsumptionUSD, 'f', 6, 64),
-			strconv.FormatFloat(row.CreditConsumptionCredits, 'f', 4, 64),
-			strconv.FormatFloat(row.ActiveUSD, 'f', 6, 64),
+			strconv.FormatFloat(row.EstimatedUSD, 'f', 6, 64),
 			strconv.FormatBool(row.Priced),
 		})
 	}
 	cw.Flush()
 }
 
-// --- Pricing Profile & Rate Admin Handlers ---
-
-func (s *Server) handleListProfiles(w http.ResponseWriter, r *http.Request) {
-	list, err := s.store.ListProfiles(r.Context())
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to list profiles")
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"profiles": list})
-}
-
-func (s *Server) handleUpsertProfile(w http.ResponseWriter, r *http.Request) {
-	var p pricing.Profile
-	if err := decodeStrictJSON(w, r, 64<<10, &p); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid profile payload: "+err.Error())
-		return
-	}
-	saved, err := s.store.UpsertProfile(r.Context(), p)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, saved)
-}
-
-func (s *Server) handleDeleteProfile(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	if err := s.store.DeleteProfile(r.Context(), id); err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "profile not found")
-			return
-		}
-		writeError(w, http.StatusInternalServerError, "failed to delete profile")
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
-}
+// --- Model Rate Admin Handlers ---
 
 func (s *Server) handleListRates(w http.ResponseWriter, r *http.Request) {
-	list, err := s.store.ListModelRates(r.Context(), r.URL.Query().Get("profile_id"))
+	list, err := s.store.ListModelRates(r.Context())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list model rates")
 		return
@@ -686,17 +545,12 @@ func (s *Server) handleDeleteRate(w http.ResponseWriter, r *http.Request) {
 type pricingBackupPayload struct {
 	SchemaVersion int                 `json:"schema_version"`
 	ExportedAt    time.Time           `json:"exported_at"`
-	Profiles      []pricing.Profile   `json:"profiles"`
+	Profiles      []json.RawMessage   `json:"profiles,omitempty"`
 	Rates         []pricing.ModelRate `json:"rates"`
 }
 
 func (s *Server) handleExportPricing(w http.ResponseWriter, r *http.Request) {
-	profiles, err := s.store.ListProfiles(r.Context())
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to export profiles")
-		return
-	}
-	rates, err := s.store.ListModelRates(r.Context(), "")
+	rates, err := s.store.ListModelRates(r.Context())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to export rates")
 		return
@@ -705,9 +559,8 @@ func (s *Server) handleExportPricing(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="token-ledger-pricing-%s.json"`, time.Now().UTC().Format("2006-01-02")))
 	w.Header().Set("Cache-Control", "no-store")
 	_ = json.NewEncoder(w).Encode(pricingBackupPayload{
-		SchemaVersion: 1,
+		SchemaVersion: 2,
 		ExportedAt:    time.Now().UTC(),
-		Profiles:      profiles,
 		Rates:         rates,
 	})
 }
@@ -718,16 +571,12 @@ func (s *Server) handleImportPricing(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid pricing JSON: "+err.Error())
 		return
 	}
-	importedProfiles := 0
-	for _, p := range payload.Profiles {
-		if _, err := s.store.UpsertProfile(r.Context(), p); err != nil {
-			writeError(w, http.StatusBadRequest, "profile import error: "+err.Error())
-			return
-		}
-		importedProfiles++
-	}
 	importedRates := 0
 	for _, rt := range payload.Rates {
+		if strings.EqualFold(strings.TrimSpace(rt.Unit), "credits_per_1m") ||
+			strings.EqualFold(strings.TrimSpace(rt.ProfileID), "credit-consumption") {
+			continue
+		}
 		if _, err := s.store.UpsertModelRate(r.Context(), rt); err != nil {
 			writeError(w, http.StatusBadRequest, "rate import error: "+err.Error())
 			return
@@ -735,9 +584,8 @@ func (s *Server) handleImportPricing(w http.ResponseWriter, r *http.Request) {
 		importedRates++
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":                true,
-		"imported_profiles": importedProfiles,
-		"imported_rates":    importedRates,
+		"ok":             true,
+		"imported_rates": importedRates,
 	})
 }
 

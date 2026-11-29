@@ -90,10 +90,6 @@ func (s *Server) registerRoutes() {
 	s.mux.Handle("GET /api/dashboard", s.requireUIAuth(http.HandlerFunc(s.handleDashboard)))
 	s.mux.Handle("GET /api/export", s.requireUIAuth(http.HandlerFunc(s.handleExport)))
 
-	s.mux.Handle("GET /api/pricing/profiles", s.requireUIAuth(http.HandlerFunc(s.handleListProfiles)))
-	s.mux.Handle("POST /api/pricing/profiles", s.requireUIAuth(http.HandlerFunc(s.handleUpsertProfile)))
-	s.mux.Handle("DELETE /api/pricing/profiles/{id}", s.requireUIAuth(http.HandlerFunc(s.handleDeleteProfile)))
-
 	s.mux.Handle("GET /api/pricing/rates", s.requireUIAuth(http.HandlerFunc(s.handleListRates)))
 	s.mux.Handle("POST /api/pricing/rates", s.requireUIAuth(http.HandlerFunc(s.handleUpsertRate)))
 	s.mux.Handle("DELETE /api/pricing/rates/{id}", s.requireUIAuth(http.HandlerFunc(s.handleDeleteRate)))

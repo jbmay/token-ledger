@@ -182,6 +182,21 @@ var migrations = []migration{
 			`CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions (expires_at)`,
 		},
 	},
+	{
+		version: 2,
+		sqlite: []string{
+			`DELETE FROM model_rates WHERE profile_id = 'credit-consumption' OR unit = 'credits_per_1m'`,
+			`DELETE FROM pricing_profiles WHERE id = 'credit-consumption' OR kind = 'credit_consumption'`,
+			`UPDATE pricing_profiles SET name = 'USD Rate Cards', kind = 'usd', description = 'Effective-dated USD per 1M token rate cards.', dollars_per_credit = 0, markup_percent = 0, is_default = 1 WHERE id = 'direct-api'`,
+			`UPDATE model_rates SET unit = 'usd_per_1m' WHERE unit <> 'usd_per_1m'`,
+		},
+		postgres: []string{
+			`DELETE FROM model_rates WHERE profile_id = 'credit-consumption' OR unit = 'credits_per_1m'`,
+			`DELETE FROM pricing_profiles WHERE id = 'credit-consumption' OR kind = 'credit_consumption'`,
+			`UPDATE pricing_profiles SET name = 'USD Rate Cards', kind = 'usd', description = 'Effective-dated USD per 1M token rate cards.', dollars_per_credit = 0, markup_percent = 0, is_default = TRUE WHERE id = 'direct-api'`,
+			`UPDATE model_rates SET unit = 'usd_per_1m' WHERE unit <> 'usd_per_1m'`,
+		},
+	},
 }
 
 func (s *Store) migrate(ctx context.Context) error {
